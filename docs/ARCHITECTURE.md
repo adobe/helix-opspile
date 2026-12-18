@@ -7010,8 +7010,12 @@ replier used opspile that day, or whose reply was the agent's). A pace is a coun
 case-days at risk, every case followed for up to 30 days resolved or not: a Poisson rate, its
 log's variance one over its events, and its change between two arms the ratio of their paces (the
 exponential model's hazard ratio; the view's own comparison, the log-rank estimate, assumes less).
-They wait 30 days past the window to be final (`horizon`), a week's share 7. A failure to read them
-leaves them out, as the outcomes are. *Customers reached* is a person's, which no arm is, and is
+They are final 30 days past the window's end (`horizon`), and nothing after that counts
+(`armImpact`'s `close`), as though it were then: a case is followed until then at most, one first
+answered after it is not answered, and a week's share counts the cases whose week after the reply
+ended by then. A first reply can come late, so without that cut a fact would still change after
+the date the scorecard calls final; with it, a case cut short counts the days it was followed,
+which a pace takes as they are. A failure to read them leaves them out, as the outcomes are. *Customers reached* is a person's, which no arm is, and is
 not one of them.
 
 What is kept for it (migration 0172), every table append-only and idempotent (INSERT OR IGNORE on

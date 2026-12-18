@@ -512,12 +512,19 @@ const daysOf = (h) => h / 24;
  * first reply, each with the case-days followed; and the first reply from the customer's first
  * message. A pace is its events over its case-days at risk (a Poisson rate: every case counted for
  * as long as it was followed, resolved or not), so its ratio between two arms is their pace's.
+ *
+ * Nothing after `close` counts (the window's end and FOLLOW_DAYS: `experimentImpact`), as though
+ * it were now then: a case is followed until then at most, one Adobe first answered after it is
+ * not answered, and a week's share counts the cases whose week after the reply ended by then. So
+ * the facts are final at `close` (the metrics' `horizon`), however late a reply comes: a case
+ * stopped short is counted for the days it was followed, which a pace takes as they are.
  */
-export function armImpact(cases, inArm, worked, now) {
+export function armImpact(cases, inArm, worked, now, close = Infinity) {
+  const at = Math.min(now, close);
   const groupOf = (c) => (inArm(c) ? 1 : null);
-  const s = caseSubjects(cases, groupOf, now);
-  const replies = replySubjects(cases, groupOf, (c) => c.start, now);
-  const answered = cases.filter((c) => inArm(c) && c.first && c.first.t <= now);
+  const s = caseSubjects(cases, groupOf, at);
+  const replies = replySubjects(cases, groupOf, (c) => c.start, at);
+  const answered = cases.filter((c) => inArm(c) && c.first && c.first.t <= at);
   const sum = (rows) => rows.reduce((a, r) => a + daysOf(r.t), 0);
   const events = (rows) => rows.filter((r) => r.e).length;
   return {
@@ -578,7 +585,9 @@ export async function experimentImpact(
     const inside = cases.filter((c) => c.start >= lo && c.start < hi);
     const arms = {};
     for (const a of x.arms) {
-      const counted = armImpact(inside, (c) => armOf(x, c) === a.id, worked, now);
+      // Final FOLLOW_DAYS after the window's end, as its metrics' horizon says.
+      const close = Date.parse(x.until) + FOLLOW_DAYS * DAY_MS;
+      const counted = armImpact(inside, (c) => armOf(x, c) === a.id, worked, now, close);
       if (counted.answered || counted.waiting) {
         arms[a.id] = counted;
       }

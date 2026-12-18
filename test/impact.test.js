@@ -305,3 +305,33 @@ describe('the impact as an experiment\'s metrics', () => {
     assert.equal(r.usage.cases, 2);
   });
 });
+
+describe('the impact metrics\' finality', () => {
+  it('counts nothing after the window\'s end and its follow-up, however late the reply', () => {
+    // The customer writes on day 0, Adobe first replies on day 2, it is resolved on day 32: the
+    // follow-up closes on day 30 (a window that ended on day 0, and 30 days).
+    const start = Date.parse('2026-12-01T09:00:00Z');
+    const { cases } = oneCase({ replyAt: 48, resolvedAt: 32 * 24 });
+    const close = start + 30 * DAY;
+    const at = (d) => armImpact(cases, () => true, () => true, start + d * DAY, close);
+    const final = at(30);
+    assert.deepEqual(at(31), final);
+    assert.deepEqual(at(40), final);
+    assert.equal(final.resolved, 0);
+    assert.equal(final.followed_days, 28);
+    assert.equal(final.week_cases, 1);
+    // Without the cut, day 32 would have changed it.
+    assert.equal(armImpact(cases, () => true, () => true, start + 32 * DAY).resolved, 1);
+  });
+
+  it('leaves out a case first answered after the follow-up closed', () => {
+    const start = Date.parse('2026-12-01T09:00:00Z');
+    const { cases } = oneCase({ replyAt: 31 * 24 });
+    const counted = armImpact(cases, () => true, () => true, start + 40 * DAY, start + 30 * DAY);
+    assert.equal(counted.answered, 0);
+    assert.equal(counted.followed, 0);
+    assert.equal(counted.waiting, 1);
+    assert.equal(counted.replied, 0);
+    assert.equal(counted.waiting_days, 30);
+  });
+});
