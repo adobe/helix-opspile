@@ -38,6 +38,15 @@ const DATA = {
       k: 'channel', id: 'slack:E1:C2', name: 'acme-old', src: 'slack', archived: 1, n: 0, teams: [1],
     },
     {
+      k: 'channel', id: 'teams:T1:C3', name: 'Main', src: 'teams', group: 'globex-web', n: 1, teams: [1],
+    },
+    {
+      k: 'channel', id: 'teams:T1:C4', name: 'Releases', src: 'teams', group: 'globex-web', n: 1, teams: [1],
+    },
+    {
+      k: 'channel', id: 'slack:E1:C5', name: 'globex-web-group', src: 'slack', n: 1, teams: [1],
+    },
+    {
       k: 'person', id: '1', name: 'Zoë Ackermann', n: 9, teams: [1],
     },
     {
@@ -78,6 +87,17 @@ describe('search names: matching', () => {
     assert.equal(SearchNames.ref(names.orgs.get('acme-corp')), 'org:acme-corp');
   });
 
+  it('finds a Teams channel by its team, its default channel by the team alone', () => {
+    // Main, which is the team itself, before a Slack channel that only starts with its name,
+    // and the team's other channels after them.
+    assert.deepEqual(ids('globex-web'), ['teams:T1:C3', 'slack:E1:C5', 'teams:T1:C4']);
+    assert.deepEqual(ids('globex web rel'), ['teams:T1:C4']);
+    assert.deepEqual(ids('globexweb'), ['teams:T1:C3', 'slack:E1:C5', 'teams:T1:C4']);
+    // And by its own name, as before.
+    assert.deepEqual(ids('releases'), ['teams:T1:C4']);
+    assert.deepEqual(ids('main'), ['teams:T1:C3']);
+  });
+
   it('asks for the names once, and answers the last ones while it asks again', async () => {
     const S = load();
     let asked = 0;
@@ -87,7 +107,7 @@ describe('search names: matching', () => {
       return DATA;
     };
     const first = await S.load(get, 0);
-    assert.equal(first.names.length, 6);
+    assert.equal(first.names.length, 9);
     assert.equal(await S.load(get, 1000), first);
     assert.equal(asked, 1);
     // Ten minutes on: the last ones at once, and asked again behind them.

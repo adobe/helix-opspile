@@ -289,16 +289,21 @@ async function inText(env, teams, q, sharedP) {
   }
 }
 
-/** The teams' threads whose title, channel or customer has every word. */
+/**
+ * The teams' threads whose title, channel (with its group: a Teams channel's team, as `Main` of
+ * `acme-support`) or customer has every word.
+ */
 async function titled(env, teams, words) {
   if (!words.length) {
     return [];
   }
   const hay = `(COALESCE(l.title, t.title, '') || ' ' || COALESCE(t.channel_name, '') || ' '
-    || COALESCE(t.org, '') || ' ' || COALESCE(o.name, ''))`;
+    || COALESCE(c.group_name, '') || ' ' || COALESCE(t.org, '') || ' ' || COALESCE(o.name, ''))`;
   const { results } = await env.DB.prepare(`SELECT t.thread, COALESCE(l.title, t.title, '') AS title,
       t.channel_name, t.org, o.name AS org_name
     FROM threads t LEFT JOIN labels l ON l.thread = t.thread LEFT JOIN orgs o ON o.slug = t.org
+      LEFT JOIN channels c ON c.source = t.source AND c.tenant = t.tenant
+        AND c.channel_id = t.channel_id
     WHERE ${ofTeams('t')} AND t.kind != 'ignore'
       ${words.map((w, i) => `AND ${hay} LIKE ?${i + 3} ESCAPE '\\'`).join(' ')}
     ORDER BY COALESCE(t.last_at, t.any_at) DESC LIMIT ?2`)

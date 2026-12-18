@@ -21,8 +21,9 @@
  *   once they are AGAIN_MS old, EMPTY_MS while there are none, the last ones answered meanwhile);
  * - `match(names, q, { scope })`: those that what is typed names, best first, at most MAX: each
  *   word typed is the start of a word of the name ("acm co" finds "ACME Corp"), or the name has
- *   it, spaces and punctuation aside ("acmecorp"), the names of the inboxes of `scope` (team
- *   slugs) first, then the busiest;
+ *   it, spaces and punctuation aside ("acmecorp"), a channel by its group too (a Teams team's
+ *   name: "acme" for its Main channel), the names of the inboxes of `scope` (team slugs) first,
+ *   then the busiest;
  * - `fold(s)`: `s` as it is matched, without case or accents.
  */
 globalThis.SearchNames = (() => {
@@ -35,6 +36,8 @@ globalThis.SearchNames = (() => {
   const KIND = {
     org: 6, channel: 3, person: 4, account: 0,
   };
+  /** A Teams team's default channel, which every team has: named by its team. */
+  const DEFAULT_CHANNEL = /^(main|general)$/i;
 
   const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const wordsOf = (s) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -48,11 +51,18 @@ globalThis.SearchNames = (() => {
       .map((n) => {
         // A customer is found by its slug too ("acme-corp" for "ACME Corporation").
         const also = n.k === 'org' && fold(n.id) !== fold(n.name) ? wordsOf(n.id) : [];
+        // A channel by its group too, as its title has it (ui/inbox.js `channelTitle`): a Teams
+        // channel as `acme Releases`, a team's default channel (Main, General) as the team alone.
+        const group = n.k === 'channel' ? String(n.group || '').trim() : '';
+        const forms = [n.name];
+        if (group) {
+          forms.push(`${group} ${n.name}`);
+          if (DEFAULT_CHANNEL.test(String(n.name).trim())) forms.push(group);
+        }
         return {
           ...n,
-          words: [...wordsOf(n.name), ...also],
-          folded: fold(n.name).trim(),
-          flat: compact(n.name),
+          words: [...(group ? wordsOf(group) : []), ...wordsOf(n.name), ...also],
+          forms: forms.map((f) => ({ folded: fold(f).replace(/\s+/g, ' ').trim(), flat: compact(f) })),
           teamSet: new Set(n.teams || []),
         };
       });
@@ -80,12 +90,12 @@ globalThis.SearchNames = (() => {
    * very name.
    */
   function quality(n, qf, qw, qc) {
-    if (n.folded === qf || n.flat === qc) return 100;
-    if (n.folded.startsWith(qf)) return 80;
+    if (n.forms.some((f) => f.folded === qf || f.flat === qc)) return 100;
+    if (n.forms.some((f) => f.folded.startsWith(qf))) return 80;
     if (qw.every((w) => n.words.some((x) => x.startsWith(w)))) {
       return n.words[0]?.startsWith(qw[0]) ? 65 : 60;
     }
-    if (qc.length >= 3 && n.flat.includes(qc)) return 30;
+    if (qc.length >= 3 && n.forms.some((f) => f.flat.includes(qc))) return 30;
     return 0;
   }
 

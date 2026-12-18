@@ -932,7 +932,8 @@ const CHANNELS = {
   cdn: {
     source: 'teams',
     channelId: 'CH-CDN',
-    // A Teams team's default channel: the thread header names the team alone.
+    // A Teams team's default channel: the thread header names the team alone, and so does the
+    // search box's suggestion for "globex cdn" (ui/searchnames.js), which finds it by its team.
     name: 'Main',
     groupName: 'Globex CDN',
     org: 'globex',
