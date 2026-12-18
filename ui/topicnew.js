@@ -551,8 +551,21 @@ globalThis.TopicNew = (() => {
         <ul class="newlist waits">${waiting.map((it) => card(it, ctx)).join('')}</ul>` : ''}</section>`;
   }
 
+  /** The panel's tabs without a pick (ui/topics.js), Overview first. */
+  const TABS = ['overview', 'review', 'manage'];
+
+  /**
+   * Which tab the panel shows without a pick: Manage while a form of the areas is open there
+   * (`form`: New area or topic, from the sidebar's add button or Manage's, or a Change), whatever
+   * tab was kept, so the form is always on show; else the one kept in the browser (`kept`).
+   */
+  const tabFor = (kept, { form: editing = false } = {}) => {
+    if (editing) return 'manage';
+    return TABS.includes(kept) ? kept : TABS[0];
+  };
+
   return {
-    render, items, readyCount, changeText, featureAsk, applyAsk, coverage, coverageTitle, PART_STATES,
+    TABS, tabFor, render, items, readyCount, changeText, featureAsk, applyAsk, coverage, coverageTitle, PART_STATES,
     setEsc(fn) { esc = fn; },
   };
 })();

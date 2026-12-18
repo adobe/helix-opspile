@@ -496,6 +496,16 @@ describe('New and proposed (ui/topicnew.js)', () => {
     assert.doesNotMatch(later, /balance:x/);
   });
 
+  it('shows Manage while the areas\' form is open, from whatever tab was kept', () => {
+    // The sidebar's New area opens its form from Overview or Review too: Manage holds it.
+    for (const kept of ['overview', 'review', 'manage', undefined, 'gone']) {
+      assert.equal(TopicNew.tabFor(kept, { form: true }), 'manage', String(kept));
+    }
+    assert.equal(TopicNew.tabFor('review'), 'review');
+    assert.equal(TopicNew.tabFor('gone'), 'overview');
+    assert.deepEqual(TopicNew.TABS, ['overview', 'review', 'manage']);
+  });
+
   it('says how much of its area a draft under an area, or an area\'s split, would add to', () => {
     const coverage = {
       cdn: {

@@ -559,6 +559,8 @@ function renderNav() {
     $('nav').querySelector('.navtop').insertAdjacentHTML('beforeend', SideNav.add('New area'));
     $('navAdd').onclick = () => {
       pick('');
+      // Its form is in Manage: the panel shows it, and keeps it after.
+      SideNav.setLens('topicpanel', 'manage');
       state.editArea = { new: true };
       state.note = null;
       renderPanel();
@@ -597,9 +599,11 @@ function renderNav() {
   renderNav.shown = true;
 }
 
-/** The panel's tabs without a pick, the one picked last kept in the browser (ui/sidenav.js). */
-const TABS = ['overview', 'review', 'manage'];
-const panelTab = () => SideNav.lensOf('topicpanel', TABS);
+/**
+ * The panel's tab without a pick: the one picked last, kept in the browser (ui/sidenav.js), but
+ * Manage while its areas' form is open (ui/topicnew.js `tabFor`).
+ */
+const panelTab = () => TopicNew.tabFor(SideNav.lensOf('topicpanel', TopicNew.TABS), { form: Boolean(state.editArea) });
 
 /**
  * The panel without a pick: a SegmentedControl of three tabs (Overview | Review · N | Manage,
@@ -2173,6 +2177,8 @@ function wire() {
     // The panel's tabs (Overview | Review | Manage), kept in the browser: the other, from its top.
     const tab = ev.target.closest('button[data-nav-lens="topicpanel"]');
     if (tab && tab.getAttribute('aria-pressed') !== 'true') {
+      // Another tab leaves the areas' form that held the panel on Manage.
+      state.editArea = null;
       SideNav.setLens('topicpanel', tab.dataset.id);
       renderPanel();
       $('panel')?.querySelector(`[data-nav-lens="topicpanel"][data-id="${CSS.escape(tab.dataset.id)}"]`)?.focus({ preventScroll: true });
