@@ -151,7 +151,7 @@ proposed Features (`topic_candidates`, kind `feature`). Still to come:
 
 ## Balance
 
-Built (src/topicbalance.js, migration 0174; docs/STATE-MACHINES.md, "Topic balance";
+Built (src/topicbalance.js, migration `topic_balance`; docs/STATE-MACHINES.md, "Topic balance";
 docs/models/TopicBalance.tla): proposals that move each level of the tree toward OPTIMUM (12)
 items of even size, after each map's split, in its job. A level is a parent and its confirmed
 items: the areas, an area's topics, a topic's parts. Each is counted by Clef's answers of the

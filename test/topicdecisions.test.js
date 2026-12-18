@@ -461,7 +461,8 @@ describe('the balance engine\'s proposals', () => {
   it('are taken by their key, the same from map to map, and what they propose', async () => {
     const DB = d1();
     assert.deepEqual(await balanceProposals({ DB }), []);
-    // The table of migration 0174 (src/topicbalance.js), its rows as balanceMap writes them.
+    // The table of migration `topic_balance` (src/topicbalance.js), its rows as balanceMap
+    // writes them.
     DB.sqlite.exec(`INSERT INTO topic_balance (map, key, kind, level, depth, path, from_paths,
         into_path, parts, threads, customers, why, state, found_at)
       VALUES (3, 'balance:merge:cdn/a+cdn/b', 'merge', 'cdn', 2, 'cdn/b', '["cdn/a"]', 'cdn/b', NULL, 40, 5, 'two small topics', 'proposed', 'x'),
