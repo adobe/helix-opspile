@@ -430,7 +430,7 @@ describe('what a follow catches', () => {
     assert.deepEqual(t.request.actions, []);
   });
 
-  it('a person sees it in their menu\'s Following', async (t) => {
+  it('a person sees it in their menu\'s Following', async () => {
     const env = world();
     threads(env, 6, { tech: 'vendor/deploy' });
     await logsOf(() => sweepFollowCounts(env, T0));
@@ -444,8 +444,6 @@ describe('what a follow catches', () => {
     });
     // A week on, the move is no longer shown; the gone topic is.
     assert.deepEqual(Object.keys(await personNotes(env, BO.id, new Date(T1.getTime() + 8 * DAY))), ['area:old-topic']);
-    // As of T1: the menu reads the notes of today, and the move shows for a week only.
-    t.mock.timers.enable({ apis: ['Date'], now: T1 });
     assert.deepEqual(Object.keys((await followState(env, viewer(BO))).moved).sort(), ['area:old-topic', 'tech:vendor/deploy']);
   });
 });
