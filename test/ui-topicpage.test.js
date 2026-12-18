@@ -435,6 +435,13 @@ describe('New and proposed (ui/topicnew.js)', () => {
     // Who may not write its team's knowledge base: no Apply, nor to who views as someone.
     assert.doesNotMatch(TopicNew.render(ctx(data, { mayWrite: () => false })), /data-new-decide/);
     assert.doesNotMatch(TopicNew.render(ctx(data, { mayWrite: () => true, readonly: true })), /data-new-decide/);
+    // A keep has nothing to apply: only its Dismiss, as agreeing, and no agent to apply it.
+    const keep = { ...data.features[0], decision: { state: 'ready', waiting: null, prepared: { ...prepared, change: { kind: 'keep', reason: 'it is the product itself' } } } };
+    const kept = TopicNew.render(ctx({ ...data, features: [keep] }, { mayWrite: () => true }));
+    assert.match(kept, /<p class="change">Leave it as it is: it is the product itself<\/p>/);
+    assert.doesNotMatch(kept, /data-new-decide="apply"/);
+    assert.match(kept, /data-new-decide="dismiss" data-key="feature:1:9"[^>]*>\s*Agree, keep it<\/button>/);
+    assert.doesNotMatch(kept, /to apply it/);
     // The agent is asked to apply what it prepared, and to name no customer.
     assert.match(TopicNew.featureAsk(data.features[0]), /change you prepared[^]*Make Y setup a Feature of Y[^]*Name no customer/);
     // Each kind of change, said legibly; a merge of several, a split's parts, a title first.

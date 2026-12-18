@@ -434,18 +434,24 @@ globalThis.TopicNew = (() => {
       change: f.kind === 'feature' ? `A Feature beside ${f.name}, or ${f.name} a Product of its own` : `A Feature of ${f.name}`,
       body: decision.prepared ? '' : `<p class="sub facts">${esc(f.kind === 'feature' ? 'Its threads split in two maps in a row: a Feature beside it, or it a Product of its own' : 'A cluster of one product\'s threads: a Feature of it, as the catalog has no drafts yet')}</p>`,
       ex: f,
-      acts: ctx.readonly ? '' : `<div class="acts">${decideButtons(f.key, decision.prepared, ctx)}${askAgent(f, f.key, decision.prepared, ctx)}</div>`,
+      acts: ctx.readonly ? '' : `<div class="acts">${decideButtons(f.key, decision.prepared, ctx)}${decision.prepared?.change?.kind === 'keep' ? '' : askAgent(f, f.key, decision.prepared, ctx)}</div>`,
     };
   }
 
   /**
    * Apply and Dismiss of a change the agent prepared (POST /api/topics/decisions, the catalog's),
-   * for who may write the knowledge base of the team whose agent prepared it.
+   * for who may write the knowledge base of the team whose agent prepared it; of a `keep`, only
+   * its Dismiss ("Agree, keep it"), as there is nothing to apply.
    */
   function decideButtons(key, p, ctx) {
     const team = String(p?.by || '').replace(/^agent:/, '');
     if (!p || !team || ctx.readonly || !ctx.mayWrite?.(team)) return '';
     const wait = ctx.busy === key ? ' disabled' : '';
+    // The agent would leave it as it is: nothing to write, so agreeing is dismissing it.
+    if (p.change?.kind === 'keep') {
+      return `<button type="button" class="primary" data-new-decide="dismiss" data-key="${esc(key)}" data-at="${esc(p.at || '')}"${wait}
+        title="Leave it as it is: it is proposed no more">Agree, keep it</button>`;
+    }
     return `<button type="button" class="primary" data-new-decide="apply" data-key="${esc(key)}" data-at="${esc(p.at || '')}"${wait}
         title="${esc(`Write it to ${ctx.teamName(team)}'s catalog, in one commit`)}">Apply</button>
       <button type="button" data-new-decide="dismiss" data-key="${esc(key)}" data-at="${esc(p.at || '')}"${wait}>Dismiss</button>`;
