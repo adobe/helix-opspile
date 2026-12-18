@@ -4907,6 +4907,13 @@ wrong). A follow-up is one more answer of the agent's to the message (`<id>:foll
 answered already, up to a week old and three times; never while it answers a sidebar message,
 whose closing text is the answer. In the thread, after a message of the thread, it is a run of its
 own: "Thread Agent followed up with you in the sidebar".
+The agent cites the threads it found, in other channels too, by their messages' links on Slack,
+Teams or Discord. In the sidebar each of them opens in Opspile as well, as a Slack permalink in
+the thread's messages does: a click offers **Open in Opspile** or the platform (`sideLinked` in
+`ui/inbox.js`). The page asks which thread a link is to with `POST /api/thread/resolve`, once a
+page for each link. That answers only with a thread the viewer may see (`canSee`), else 404, so a
+link to a thread they may not open keeps only its platform's address. A lookup that failed is not
+an answer: the link stays as it is and is asked about again with a later drawing.
 
 **Tool requests.** In the sidebar, the agent can ask for a tool its channel does not have
 (`request_tool`; the record is `tool_requests`, migration 0080, `src/toolrequests.js`, the agent's

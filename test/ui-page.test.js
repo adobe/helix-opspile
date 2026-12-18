@@ -1648,6 +1648,8 @@ describe('inbox page', () => {
         PLATFORM: { slack: 'Slack' },
         esc: (x) => String(x),
         md: (x) => x,
+        // Its links to other threads' messages (test/ui-sidebar-links.test.js).
+        sideLinked: (key, out) => out,
         clock: () => '10:00 AM',
         timeTag: () => '<time>10:00 AM</time>',
         dayLabel: () => 'Today',
