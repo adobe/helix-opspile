@@ -410,6 +410,35 @@ describe('an agent in a quiet channel', () => {
     }
   });
 
+  it('is woken by the post delivered again after its wake failed, not by an older one (QuietChannelBrokenReplay)', async () => {
+    const e = env();
+    const agent = fakeAgent(e);
+    const t = T(QUIET_CH);
+    await silenced(() => awake(agent, t, 'messages', DURING));
+    const batches = [];
+    e.NORMALIZE.sendBatch = async (jobs) => {
+      batches.push(jobs);
+      if (batches.length === 1) {
+        throw new Error('the queue is unavailable');
+      }
+    };
+    const post = { channelId: QUIET_CH, person: ADA, at: atOf(DURING) };
+    await assert.rejects(noteInboxPost(e, post, DURING), /unavailable/);
+    assert.deepEqual(rows(e, 'SELECT at, person FROM inbox_posts'), [{ at: post.at, person: ADA }]);
+    // The queue delivers the job again: the post is the one kept, and wakes the agent.
+    assert.equal(await noteInboxPost(e, post, DURING), true);
+    assert.equal(batches.length, 2);
+    assert.deepEqual(batches[1], [{ body: { agent: t.key }, delaySeconds: 15 }]);
+    // An older post, or another of the same time as the app, wakes nobody.
+    assert.equal(await noteInboxPost(e, { ...post, at: atOf(DURING - 1000) }, DURING), false);
+    assert.equal(await noteInboxPost(e, { ...post, person: BO, inbox: true }, DURING), false);
+    assert.equal(batches.length, 2);
+    assert.deepEqual(skips(e), [{ channel_id: QUIET_CH, thread: t.key }]);
+    // Poked, it takes its turn, which clears its row.
+    assert.equal(await awake(agent, t, 'messages', DURING), true);
+    assert.deepEqual(skips(e), []);
+  });
+
   it('adds what the model cost to the count of the turn it took last', async () => {
     const e = env();
     const agent = fakeAgent(e);
