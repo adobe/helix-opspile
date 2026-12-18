@@ -66,6 +66,12 @@ const RESOLVED_P = 0.5;
 const TOOL_RESPONSE_MS = HOUR_MS;
 /** The fewest cases on either side of a tool before it is compared. */
 export const MIN_EXPOSED = 10;
+/**
+ * The threads that are customers' (`t` the thread, `o` its org, LEFT JOINed): of an org, and not a
+ * vendor's (a vendor's case is Adobe's own, src/vendors.js). The cases and the posts that reach
+ * customers are both of these, so every question counts the same people.
+ */
+const CUSTOMERS = "t.org != '' AND COALESCE(o.type, 'customer') != 'vendor'";
 const CHUNK = 300;
 const AT_ONCE = 4;
 
@@ -149,14 +155,14 @@ export function periodOf(url, now = Date.now()) {
 // ---- reading ------------------------------------------------------------------------------
 
 /**
- * The period's cases: the entries of customers' channels whose root is in [since, until), with
- * their members' keys, `pick`ed by customer and team.
+ * The period's cases: the entries of customers' channels (`CUSTOMERS`: not a vendor's) whose root
+ * is in [since, until), with their members' keys, `pick`ed by customer and team.
  */
 async function readCases(env, since, until, pick) {
-  const { results } = await env.DB.prepare(`SELECT thread, org, team, channel_id, source, tenant,
-      root_id FROM threads
-    WHERE root_at >= ? AND root_at < ? AND kind = 'channel' AND imported = 0
-      AND logical_thread IS NULL`).bind(since, until).all();
+  const { results } = await env.DB.prepare(`SELECT t.thread, t.org, t.team, t.channel_id,
+      t.source, t.tenant, t.root_id FROM threads t LEFT JOIN orgs o ON o.slug = t.org
+    WHERE t.root_at >= ? AND t.root_at < ? AND t.kind = 'channel' AND t.imported = 0
+      AND t.logical_thread IS NULL AND ${CUSTOMERS}`).bind(since, until).all();
   const anchors = (results || []).filter(pick);
   const members = anchors.length ? await byChunk(
     env,
@@ -241,8 +247,7 @@ async function readReach(env, since, until, orgs) {
       JOIN threads t ON t.thread = m.thread
       LEFT JOIN orgs o ON o.slug = t.org
     WHERE m.at >= ? AND m.at < ? AND m.staff = 1 AND m.counted = 1 AND m.deleted = 0
-      AND m.person IS NOT NULL AND t.kind = 'channel' AND t.org != ''
-      AND COALESCE(o.type, 'customer') != 'vendor'`).bind(since, until).all();
+      AND m.person IS NOT NULL AND t.kind = 'channel' AND ${CUSTOMERS}`).bind(since, until).all();
   return (results || []).filter((r) => !orgs.length || orgs.includes(r.org));
 }
 
@@ -495,6 +500,94 @@ function armOf(x, c) {
   }
   const unit = unitOf(x, { name: c.entry, org: c.org, channel: c.channel });
   return unit ? assignedArm(x, unit)?.id || null : null;
+}
+
+/** Hours as days. */
+const daysOf = (h) => h / 24;
+
+/**
+ * What became of experiment `x`'s arm `arm` among `cases` (followed, `followCases`), as the facts
+ * of src/experimentmetrics.js count it (`impact_*`): the cases answered and the share of those
+ * worked with opspile (`worked(c)`); resolution, a week's share and de-escalation from Adobe's
+ * first reply, each with the case-days followed; and the first reply from the customer's first
+ * message. A pace is its events over its case-days at risk (a Poisson rate: every case counted for
+ * as long as it was followed, resolved or not), so its ratio between two arms is their pace's.
+ */
+export function armImpact(cases, inArm, worked, now) {
+  const groupOf = (c) => (inArm(c) ? 1 : null);
+  const s = caseSubjects(cases, groupOf, now);
+  const replies = replySubjects(cases, groupOf, (c) => c.start, now);
+  const answered = cases.filter((c) => inArm(c) && c.first && c.first.t <= now);
+  const sum = (rows) => rows.reduce((a, r) => a + daysOf(r.t), 0);
+  const events = (rows) => rows.filter((r) => r.e).length;
+  return {
+    answered: answered.length,
+    worked: answered.filter((c) => worked(c)).length,
+    followed: s.faster.length,
+    resolved: events(s.faster),
+    followed_days: sum(s.faster),
+    week_cases: s.likely.length,
+    resolved_week: s.likely.filter((r) => r.y).length,
+    escalated: s.deescalate.length,
+    calmed: events(s.deescalate),
+    escalated_days: sum(s.deescalate),
+    waiting: replies.length,
+    replied: events(replies),
+    waiting_days: sum(replies),
+  };
+}
+
+/** An arm's impact with nothing counted (`armImpact`). */
+export const noImpact = () => armImpact([], () => false, () => 0, 0);
+
+/**
+ * The impact facts of the experiments `runs` (src/experiments.js's and the admin team's model
+ * comparisons) in the days `from` to `to`, each over the cases whose customer's first message
+ * came in its window, at `now`, of what `pick` selects: `{ [experiment]: { [arm]: armImpact } }`.
+ * A pinned experiment's arm is the thread's pin (`agent_arms`), the others' by the unit's hash.
+ */
+export async function experimentImpact(
+  env,
+  { from, to },
+  pick = () => true,
+  now = Date.now(),
+  runs = EXPERIMENTS,
+) {
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const end = Math.min(now, Date.parse(`${to}T00:00:00Z`) + DAY_MS);
+  const spans = runs.map((x) => ({
+    x, lo: Math.max(start, Date.parse(x.from)), hi: Math.min(end, Date.parse(x.until)),
+  })).filter((w) => w.lo < w.hi);
+  if (!spans.length) {
+    return {};
+  }
+  const since = Math.min(...spans.map((w) => w.lo));
+  const until = Math.max(...spans.map((w) => w.hi));
+  const [raw, signins] = await Promise.all([
+    readCases(env, iso(since), iso(until), pick),
+    readSignins(env, dayOf(since - DAY_MS), dayOf(now)),
+  ]);
+  if (!raw.length) {
+    return {};
+  }
+  const cases = followCases(raw, await readEvents(env, raw, now));
+  const used = (person, t) => signins.days.has(`${person}|${dayOf(t)}`);
+  const worked = (c) => c.first.person === null || used(c.first.person, c.first.t);
+  const out = {};
+  for (const { x, lo, hi } of spans) {
+    const inside = cases.filter((c) => c.start >= lo && c.start < hi);
+    const arms = {};
+    for (const a of x.arms) {
+      const counted = armImpact(inside, (c) => armOf(x, c) === a.id, worked, now);
+      if (counted.answered || counted.waiting) {
+        arms[a.id] = counted;
+      }
+    }
+    if (Object.keys(arms).length) {
+      out[x.id] = arms;
+    }
+  }
+  return out;
 }
 
 /**

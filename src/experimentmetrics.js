@@ -31,6 +31,23 @@
 /** z at 97.5%: the intervals are 95%, both sided. */
 const Z = 1.959964;
 
+/** How long a case is followed for the impact facts (src/impact.js FOLLOW_DAYS). */
+const IMPACT_HORIZON = 30;
+
+/**
+ * The impact facts (`impact_<name>`), each `[kind, label, horizon]`, read from an arm's
+ * outcomes' `impact` (src/impact.js `experimentImpact`, by src/cogs/report.js
+ * `periodExperiments`).
+ */
+function impactFacts(defs) {
+  return Object.fromEntries(Object.entries(defs).map(([name, [kind, label, horizon]]) => [
+    `impact_${name}`,
+    {
+      kind, label, ...(horizon ? { horizon } : {}), of: (a) => a.outcomes?.impact?.[name],
+    },
+  ]));
+}
+
 /**
  * The numbers counted per arm, by name: `kind` says how uncertain each is (`count`: a Poisson
  * count; `usd`, `tokens`, `units`, `measure`: measured), `label` what it is, `horizon` the days
@@ -140,6 +157,24 @@ export const FACTS = {
   engaged_replied: {
     kind: 'count', label: 'Engaged, then answered the customer', horizon: 2, of: (a) => a.outcomes?.engaged_replied,
   },
+  // How opspile got the arm's cases moving (src/impact.js `armImpact`, the Impact view's): from
+  // Adobe's first reply, each case followed for up to FOLLOW_DAYS, resolved or not. A pace is a
+  // count over its case-days at risk.
+  ...impactFacts({
+    answered: ['units', 'Cases answered by Adobe'],
+    worked: ['count', 'Cases worked with opspile'],
+    followed: ['units', 'Cases followed from the first reply'],
+    resolved: ['count', 'Cases resolved after the first reply', IMPACT_HORIZON],
+    followed_days: ['measure', 'Case-days open after the first reply', IMPACT_HORIZON],
+    week_cases: ['units', 'Cases a week past the first reply', 7],
+    resolved_week: ['count', 'Resolved within a week of the first reply', 7],
+    escalated: ['units', 'Cases high or critical at the first reply'],
+    calmed: ['count', 'Escalated cases calmed or resolved', IMPACT_HORIZON],
+    escalated_days: ['measure', 'Case-days escalated', IMPACT_HORIZON],
+    waiting: ['units', 'Cases waiting for a first reply'],
+    replied: ['count', 'Cases given a first reply', IMPACT_HORIZON],
+    waiting_days: ['measure', 'Case-days waiting for a first reply', IMPACT_HORIZON],
+  }),
 };
 
 /**

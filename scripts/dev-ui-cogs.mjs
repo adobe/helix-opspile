@@ -414,6 +414,7 @@ function seedHours(DB, rnd, now, at) {
  * shows it: the plans migration 0139 registered late, moved to the preview's windows
  * (`placeExperiments`), but the quiet experiment's, whose plan ends a day before its code does (a
  * deviation); the playbooks experiment pre-registered the day before its window, then amended;
+ * the prompt experiment amended to read the impact metrics;
  * an experiment registered for next week that has no code yet; and an event in the windows.
  */
 function seedRegister(DB, today) {
@@ -468,6 +469,16 @@ function seedRegister(DB, today) {
       ...Object.fromEntries(outcomes.map((m) => [m, metrics[m]])),
     },
   }), 'The outcomes beside the cost: answered, resolved, and the engagement that leads there.', at(0), 'dana@example.com');
+  // The prompt experiment amended to read how its cases moved too (src/impact.js, the impact
+  // facts): exploratory, as they came after its window opened.
+  const prompt = JSON.parse(DB.sqlite.prepare(`SELECT plan FROM experiment_plans
+    WHERE experiment = 'prompt' AND version = 1`).get().plan);
+  const impact = ['resolution_pace', 'resolved_week_of_reply', 'first_reply_pace', 'opspile_share'];
+  add.run('prompt', 2, JSON.stringify({
+    ...prompt,
+    secondary: [...impact, ...prompt.secondary],
+    metrics: { ...prompt.metrics, ...Object.fromEntries(impact.map((m) => [m, metrics[m]])) },
+  }), 'How the cases moved beside the cost: resolution and first-reply pace, and opspile\'s use.', at(0), 'dana@example.com');
   // The wrap-up experiment extended for power in its plan, which the code does not have yet.
   const wrapup = JSON.parse(DB.sqlite.prepare(`SELECT plan FROM experiment_plans
     WHERE experiment = 'wrapup' AND version = 1`).get().plan);

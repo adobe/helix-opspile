@@ -24,6 +24,7 @@ import { ACTION_TOOLS, ACTIONS } from '../agentactions.js';
 import { memoryEnabled } from '../agent/memorydb.js';
 import { windowThreads } from '../experimentstates.js';
 import { experimentOutcomes, noOutcomes } from '../experimentoutcomes.js';
+import { experimentImpact } from '../impact.js';
 import {
   COUNTS, PASTS, readPasts, settled, STALE_MS, STRATIFIED,
 } from '../experimentpast.js';
@@ -1290,6 +1291,22 @@ async function trendsOf(env, win, {
 }
 
 /**
+ * The experiments' outcomes (`experimentOutcomes`) with each arm's impact (src/impact.js
+ * `experimentImpact`) as its `impact`: an experiment or arm the outcomes do not count (a pinned
+ * one's) has its impact alone.
+ */
+export function withImpact(outcomes, impact) {
+  const out = { ...outcomes };
+  for (const [x, arms] of Object.entries(impact || {})) {
+    out[x] = { ...(out[x] || {}) };
+    for (const [arm, counted] of Object.entries(arms)) {
+      out[x][arm] = { ...(out[x][arm] || {}), impact: counted };
+    }
+  }
+  return out;
+}
+
+/**
  * The experiments' arms side by side (`experimentsOf`) in the days `from` to `to`, each within its
  * window, from the priced `rows` of what `pick` selects that name an arm, with their drafts, what
  * their agents did, the quiet experiment's turns, and the comparison with the past the cron built
@@ -1313,11 +1330,18 @@ export async function periodExperiments(env, window, pick, rows, now, kept = nul
         return [x.id, { ...past, stale: !memory && !past.settled && missed }];
       }))),
     // What became of the threads: left out, not zero, where it could not be read (a D1 timeout),
-    // so the page still has the rest and no outcome is a failure's.
-    experimentOutcomes(env, { from, to }, pick, now).catch((e) => {
-      console.log(JSON.stringify({ route: 'cogs', action: 'outcomes', error: e.message }));
-      return {};
-    }),
+    // so the page still has the rest and no outcome is a failure's. With how opspile got the
+    // cases moving (src/impact.js), each arm's `impact`, the same way.
+    Promise.all([
+      experimentOutcomes(env, { from, to }, pick, now).catch((e) => {
+        console.log(JSON.stringify({ route: 'cogs', action: 'outcomes', error: e.message }));
+        return {};
+      }),
+      experimentImpact(env, { from, to }, pick, now, runs).catch((e) => {
+        console.log(JSON.stringify({ route: 'cogs', action: 'impact', error: e.message }));
+        return {};
+      }),
+    ]).then(([outcomes, impact]) => withImpact(outcomes, impact)),
   ]), runs);
 }
 
