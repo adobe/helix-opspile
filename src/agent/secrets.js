@@ -52,10 +52,9 @@ import { REFERER, threadReferer } from './referer.js';
  *
  * Another team lends a thread its secrets while it works the thread (`lendersOf`): the thread is
  * in its inbox (its channel is shared with it, or it follows what the thread shows) and one of
- * its people posted in it (one on no other team that could lend, so it is clear whom they
- * posted for). Read on each request too, so the loan ends as soon as either stops holding. The
- * team the thread is filed under and the customer keep their names: a lent secret of the same
- * name is not lent, and one that two lending teams both have is lent by neither.
+ * its people posted in it. Read on each request too, so the loan ends as soon as either stops
+ * holding. The team the thread is filed under and the customer keep their names: a lent secret
+ * of the same name is not lent, and one that two lending teams both have is lent by neither.
  */
 
 export const PREFIX = 'opspile-secret-';
@@ -229,19 +228,17 @@ ${lines.join('\n')}`;
  * (`entry.teams`: its channel is shared with them, or they follow what it shows) and one of whose
  * members posted in it, or in a thread of its group, themselves (a person's message, not deleted;
  * not the app's). Never the team it is filed under, nor a team that only holds channels (admin).
- * A post counts only when its author is on one of these teams: someone on two of them posted
- * for one, and we cannot tell which, so their post lends neither team's secrets, not both.
+ * Someone on several of these teams brings all of their secrets: each is lent by their post.
  */
 export async function lendersOf(env, entry) {
   const others = (entry?.teams || []).filter((t) => t !== entry.team && !isHolding(t));
   if (!others.length || !env.DB) {
     return [];
   }
-  const { results } = await env.DB.prepare(`SELECT MIN(tm.team) AS team FROM messages m
+  const { results } = await env.DB.prepare(`SELECT DISTINCT tm.team FROM messages m
       JOIN team_members tm ON tm.person = m.person
-        AND tm.team IN (SELECT value FROM json_each(?2))
     WHERE m.thread IN (SELECT value FROM json_each(?1)) AND m.counted = 1 AND m.deleted = 0
-    GROUP BY m.person HAVING COUNT(DISTINCT tm.team) = 1`)
+      AND tm.team IN (SELECT value FROM json_each(?2))`)
     .bind(JSON.stringify(entry.keys || [entry.key]), JSON.stringify(others)).all();
   const posted = new Set((results || []).map((r) => r.team));
   return others.filter((t) => posted.has(t));

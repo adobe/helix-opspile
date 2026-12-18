@@ -6053,9 +6053,8 @@ again. A team's wins over the customer's of the same name. Another team lends a 
 secrets while it works the thread (`lendersOf`): the thread is in its inbox (its channel is shared
 with it, or it follows what the thread shows) and one of its members posted in it, or in a thread
 of its group, themselves (a person's message, not deleted; never the app's), so a team's key
-goes with its people into the threads they answer in another team's channels. A post counts
-only when its author is on one of the teams that could lend: someone on two of them posted for
-one, and the inbox cannot tell which, so their post lends neither team's secrets. Not the team the
+goes with its people into the threads they answer in another team's channels; someone on
+several of the thread's teams brings the secrets of each. Not the team the
 thread is filed under, nor one that only holds channels (admin). The filing team's and the
 customer's names win over a lent one, and a name two lending teams both have is lent by neither,
 rather than one by chance. The loan is read with the rest on each request, so it ends with the
