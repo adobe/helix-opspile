@@ -1649,7 +1649,7 @@ describe('inbox page', () => {
         esc: (x) => String(x),
         md: (x) => x,
         // Its links to other threads' messages (test/ui-sidebar-links.test.js).
-        sideLinked: (key, html) => html,
+        sideLinked: (key, out) => out,
         clock: () => '10:00 AM',
         timeTag: () => '<time>10:00 AM</time>',
         dayLabel: () => 'Today',
