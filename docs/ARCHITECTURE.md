@@ -6231,7 +6231,9 @@ answers once the script has ended and the agent was told (200, not 202). A scrip
 characters of each at most, which tools it called how often, and that what it read is the
 person's to see, not the channel's: never to put another customer's threads, names or details
 into this thread's draft or posts, and to tell someone who asked in the sidebar with
-`sidebar_followup`.
+`sidebar_followup`. A search tells it which threads there are, not what they say: where that
+matters it reads them in the same script (`get_thread`) or asks for one that does, and never
+says it cannot read a thread that a script could read for it.
 
 **Requests asked in the sidebar.** A command or a script the agent asks for while it answers a
 sidebar message keeps that message's id (`bash_requests.sidebar`, migration 0102, as a tool
