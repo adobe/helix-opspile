@@ -305,6 +305,7 @@ describe('the addresses of the Experiments page', () => {
     assert.equal(experimentsHref(), '/inbox/cogs/experiments');
     assert.equal(experimentsHref({ id: 'prompt', query: { org: 'acme', team: null } }), '/inbox/cogs/experiments/prompt?org=acme');
     assert.equal(experimentsHref({ view: '_metrics' }), '/inbox/cogs/experiments/_metrics');
+    assert.equal(experimentsHref({ view: '_impact', query: { days: 28 } }), '/inbox/cogs/experiments/_impact?days=28');
     const read = (u) => {
       const r = readExperiments(u);
       return r && { view: r.view, id: r.id, org: r.query.get('org') };
@@ -312,6 +313,7 @@ describe('the addresses of the Experiments page', () => {
     assert.deepEqual(read('/inbox/cogs/experiments'), { view: 'list', id: null, org: null });
     assert.deepEqual(read('/inbox/cogs/experiments/prompt?org=acme'), { view: 'experiment', id: 'prompt', org: 'acme' });
     assert.deepEqual(read('/inbox/cogs/experiments/_metrics'), { view: '_metrics', id: null, org: null });
+    assert.deepEqual(read('/inbox/cogs/experiments/_impact'), { view: '_impact', id: null, org: null });
     assert.equal(readExperiments('/inbox/cogs'), null);
   });
 });
@@ -356,6 +358,7 @@ describe('the Worker\'s pages', () => {
       '/inbox/cogs/experiments': 'experiments',
       '/inbox/cogs/experiments/prompt': 'experiments',
       '/inbox/cogs/experiments/_metrics': 'experiments',
+      '/inbox/cogs/experiments/_impact': 'experiments',
       '/inbox/portal': 'portal',
       '/inbox/portal/orgs/c0123456789ab': 'portal',
     };

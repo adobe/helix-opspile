@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { agentJudgement, agentRetractions } from './judgements.js';
 import { QUESTIONS } from './label.js';
 
 /**
@@ -40,6 +41,12 @@ export const AGENT_ANSWERS = {
 };
 
 const MAX_REASON = 500;
+
+/** The agent's answers kept as judgements too (src/judgements.js), as their values. */
+const JUDGED = {
+  resolved: () => 1,
+  urgency: (v) => Number(v),
+};
 
 /** Whether an agent's row of `question` still holds, by the thread's latest person message. */
 export function holds(row) {
@@ -125,6 +132,9 @@ export async function setAgentLabels(db, thread, keys, answers, reason, now = ne
     db.prepare(`INSERT INTO agent_labels (thread, question, value, reason, at)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT (thread, question) DO UPDATE SET value = excluded.value,
         reason = excluded.reason, at = excluded.at`).bind(thread, question, String(value), why, at),
+    // Kept beside the judgements before it (src/judgements.js): resolved, and the urgency.
+    ...(JUDGED[question]
+      ? [agentJudgement(db, thread, question, JUDGED[question](value), at)] : []),
   ]);
   if (statements.length) {
     await db.batch(statements);
@@ -138,7 +148,16 @@ export async function clearAgentLabel(db, keys, question) {
   if (!list.length) {
     return 0;
   }
-  const res = await db.prepare(`DELETE FROM agent_labels WHERE question = ?
-    AND thread IN (SELECT value FROM json_each(?))`).bind(question, JSON.stringify(list)).run();
-  return Number(res?.meta?.changes || 0);
+  const removal = db.prepare(`DELETE FROM agent_labels WHERE question = ?
+    AND thread IN (SELECT value FROM json_each(?))`).bind(question, JSON.stringify(list));
+  if (!JUDGED[question]) {
+    const res = await removal.run();
+    return Number(res?.meta?.changes || 0);
+  }
+  // What it takes back is kept as a judgement first (src/judgements.js), in the same batch.
+  const out = await db.batch([
+    ...agentRetractions(db, list, question, new Date().toISOString()),
+    removal,
+  ]);
+  return Number(out?.at(-1)?.meta?.changes || 0);
 }

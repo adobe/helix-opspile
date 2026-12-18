@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { isSignin, noteSignin, notePost } from './usage.js';
 import { accessEmail } from './access.js';
 import { admitted, personWhere, withName } from './inboxperson.js';
 import { leasePolicy } from './agent/leasepolicy.js';
@@ -1510,6 +1511,16 @@ async function route(request, env, url, {
   if (!me) {
     return json({ error: 'not signed in, or not a member of any team' }, 403);
   }
+  // A day they used opspile (src/usage.js): a page loaded, or something done there. An admin
+  // viewing as someone else is the admin using it.
+  if (!injected && isSignin(request, url)) {
+    const noted = noteSignin(env, me.viewer ? me.viewer.id : me.id, 'web');
+    if (waitUntil) {
+      waitUntil(noted);
+    } else {
+      await noted;
+    }
+  }
   const team = url.searchParams.get('team');
   // Who may work a thread (src/shares.js): reply, react, resolve, draft; and who may see it and
   // talk to its agent in its sidebar: every internal user too, and whoever talked there before.
@@ -1794,6 +1805,10 @@ async function route(request, env, url, {
       : postApp(env, me, body, asApp, files)));
     let { res } = keyed;
     await logPost(me, body, files, res, { how, ms: Date.now() - started, again: keyed.again });
+    // Sent from the inbox (src/usage.js): a retry's answer is the first one's, kept then.
+    if (!keyed.again) {
+      await notePost(env, me, { via: 'inbox', how, thread: body.thread }, res);
+    }
     // Whom it mentions who may never see it: the page suggests a personal reminder, with the
     // post's links (src/reminders.js). The post went out: a failure here says nothing.
     if (res.ok && Array.isArray(body.mentions) && body.mentions.length) {

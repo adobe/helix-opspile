@@ -243,9 +243,10 @@ function teamName(slug) {
 }
 
 function renderBar() {
-  // COGS' views: the costs, and the experiments with the customers and teams picked.
+  // COGS' views: the costs, and the experiments (their metrics, the impact) with the customers
+  // and teams picked.
   const picked = { org: state.q.org.join(',') || null, team: state.q.team.join(',') || null };
-  $('views').innerHTML = `<a href="/inbox/cogs${esc(Address.query(picked))}" aria-current="page">Costs</a><a href="${esc(Address.experimentsHref({ query: picked }))}">Experiments</a><a href="${esc(Address.experimentsHref({ view: '_metrics', query: picked }))}">Metrics</a>`;
+  $('views').innerHTML = `<a href="/inbox/cogs${esc(Address.query(picked))}" aria-current="page">Costs</a><a href="${esc(Address.experimentsHref({ query: picked }))}">Experiments</a><a href="${esc(Address.experimentsHref({ view: '_metrics', query: picked }))}">Metrics</a><a href="${esc(Address.experimentsHref({ view: '_impact', query: picked }))}">Impact</a>`;
   const q = state.q;
   $('bar').hidden = false;
   $('ranges').innerHTML = RANGES.map((r) => `<button type="button" data-range="${r.id}" title="${esc(r.title)}" aria-pressed="${q.range === r.id}">${r.label}</button>`).join('');

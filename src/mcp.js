@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { noteSignin } from './usage.js';
 import { accessEmail } from './access.js';
 import { personById, viewer } from './api.js';
 import { bearerPerson, challenge } from './oauth.js';
@@ -256,6 +257,10 @@ export async function mcp(request, raw, { viewer: injected } = {}) {
   if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0'
     || typeof msg.method !== 'string') {
     return failure(400, null, ERR.invalidRequest, 'Expected one JSON-RPC request or notification');
+  }
+  // A day they used opspile, from an MCP client (src/usage.js): a tool called.
+  if (!injected && msg.method === 'tools/call') {
+    await noteSignin(env, me.id, 'mcp');
   }
   const isNotification = !('id' in msg);
   if (isNotification) {

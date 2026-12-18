@@ -6672,9 +6672,9 @@ closed shows it, with its time, and says it is not built again. The two weeks be
 of what the agents did as `agent_actions` has them, and no labels; the card says so.
 
 **The Experiments page** (`/inbox/cogs/experiments`, `ui/experiments.js`, `GET
-/api/admin/cogs/experiments`, `src/cogs/experiments.js`; the admin team's). COGS has two views
-beside each other in its toolbar, the costs and the experiments, and a card on the costs that says
-which experiments run and opens them. Every experiment is read over its own window, whatever the
+/api/admin/cogs/experiments`, `src/cogs/experiments.js`; the admin team's). COGS has its views
+beside each other in its toolbar, the costs, the experiments, their metrics and the impact (below,
+"Impact"), and a card on the costs that says which experiments run and opens them. Every experiment is read over its own window, whatever the
 costs' period (the customers and teams picked come along, as a filter): the agents' tagged rows of
 `cogs_usage` from the first window on (`armRows`), their drafts, what their agents did, the quiet
 experiment's turns and the comparison with the past, as `experimentsOf` sets them side by side,
@@ -6879,6 +6879,79 @@ Student's t at 95% says so (`compare`); otherwise it is `steady`. A window is sh
 messages, and the filters apply as they do to the period. The costs' trends need the earlier window
 to start on or after the first whole day of every source, the drafts' on or after theirs; without,
 they are left out.
+
+### Impact
+
+How opspile gets support cases moving: the **Impact** view of the Experiments page
+(`/inbox/cogs/experiments/_impact`, `GET /api/admin/cogs/impact`, `src/impact.js`; the admin
+team's), over the last 4, 8 or 13 weeks (`days`), the customers and teams picked as a filter. It
+answers five questions for the cases worked with opspile against those worked without it:
+
+- **faster**: is a case resolved sooner after Adobe's first reply?
+- **likely**: is it resolved within a week of that reply more often?
+- **deescalate**: does a case that was high or critical at the reply calm down sooner (its
+  urgency falls below what it was, or it is resolved)?
+- **response**: does a person answer a customer who waits (in the period's cases) sooner on the
+  days they use opspile than on their days without it?
+- **reach**: does a person reach more customers (distinct ones they posted to) on the days they
+  use opspile, of the days they posted?
+
+**Using opspile** is a day with a sign-in (`signins`, migration 0172, `src/usage.js`): a page
+loaded (its `/api/me`) or something done there (any request but a GET), or a tool called from an
+MCP client, once per person, UTC day and way in (`web`, `mcp`). Not the polls of a tab left open.
+An isolate remembers the days it wrote; another isolate's write of the same day is ignored. The
+days before the migration are inferred from what people did in the inbox (`trace`: a thread
+opened there, a draft saved, sent or discarded, a sidebar message, a post as the app), which
+misses days and leans to the days they posted; the view says from when sign-ins are recorded.
+
+A **case** is an inbox entry of a customer's channel whose root is in the period, from its
+customer's first message. It is **worked with opspile** when the first person from Adobe to reply
+used opspile that day, or the agent posted the reply. The case is followed from that reply, for up
+to 30 days: what decides its group is known by then, so a case that lasts longer has no more
+chances to get into a group. Its resolution is the first resolved judgement after the reply, and
+its urgency at a time the latest judgement then (the agent's where it is later than Clef's).
+`response` and `reach` compare each person with themselves: only the people with days of both
+kinds count, each a cluster.
+
+A time to an event is compared by the **pace** of the two groups (`src/survival.js`
+`hazardRatio`): at any moment, how much likelier a case still waiting is to get there next with
+opspile than without. Every case is counted for as long as it was followed, resolved or not (a
+median does not exist while fewer than half are resolved, which is most of the time). It is the
+log-rank test's estimate (Peto's), its 95% interval from the subjects' score residuals summed by
+customer, so that a few large customers do not make it look surer than it is. A share and a count
+per day are the ratio of the groups' means, each customer (or person) a cluster
+(`experimentmetrics.js` `clustered`). A comparison with fewer than 10 subjects or 5 events a side,
+or 5 clusters, has no answer, never "no change".
+
+These compare; they do not prove. The people, customers and cases that come to opspile may differ
+in other ways. Below the questions, **what moves them**: each experiment's arm against its
+baseline, over the cases that began in its window (assigned at random, so a difference is what the
+arm did; `response` there is the pace of the case's first reply), and each agent tool used before
+the first reply against the cases whose agent used others then (`response`: from an hour after the
+customer wrote). The tools are not assigned at random: theirs is an association, not a cause.
+`reach` is a person's, which arms and tools are not.
+
+What is kept for it (migration 0172), every table append-only and idempotent (INSERT OR IGNORE on
+its key, nothing read before it is written), so a redelivered job, a retry or two tabs write a row
+once:
+
+- `judgements`: every judgement of whether a thread is resolved and how urgent it is, with the
+  time of the conversation it judges (`through`), which `labels` and `agent_labels` overwrite.
+  Clef's at each label, in the label's batch (`src/judgements.js` `clefJudgements`; a question
+  Clef failed to answer writes nothing); the agent's `resolve_thread` and `label_thread`, and what
+  it takes back (`src/agentlabels.js`); a ✅ put on or taken off (`src/threads.js`
+  `applyReaction`, and those with a time in a Teams snapshot), whose it was read when it is used.
+  A label written again keeps the first; an older label written after a newer one is still what
+  Clef said of the thread as it was. The migration keeps each thread's latest label, the agents'
+  latest labels, their resolutions and reopenings, and the ✅ with a time: the history before it
+  is lost.
+- `person_posts`: a post sent from opspile, from the inbox's reply box or an MCP client
+  (`post_as_user`, `post_as_bot`), as the person or as the app, by the platform's message id. A
+  person's message that has none was written in Slack or Teams itself.
+- `agent_tool_uses`: the first call of each tool by a thread's agent, a model's call or a
+  script's, by name (`src/agent/tooluse.js`, a hook on pi's tool task beside COGS' count). The
+  agent remembers which it wrote while it is awake. The migration fills in what the records show
+  (knowledge written, resolutions, labels, titles, drafts, questions, requests, watches).
 
 ## People
 

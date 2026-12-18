@@ -30,6 +30,7 @@ import { d1, PORTAL as PORTAL_MIGRATIONS } from '../test/d1.js';
 import * as portalPlatform from '../src/portal/platform.js';
 import { IMAGES, layerNames } from './computer-images.mjs';
 import { seedCogs } from './dev-ui-cogs.mjs';
+import { seedImpact } from './dev-ui-impact.mjs';
 import { seedTopicMap } from './dev-ui-topics.mjs';
 import { seedTeamProfile } from './dev-ui-team.mjs';
 import { seedCustomerProfile } from './dev-ui-customer.mjs';
@@ -1159,6 +1160,8 @@ export function createAdmin(store, {
   seedDiscordAccounts(DB, store);
   // What the preview costs: the COGS dashboard's made-up usage (dev-ui-cogs.mjs).
   seedCogs(DB, Date.now(), CHANNELS);
+  // And how opspile gets cases moving, for the Experiments page's Impact (dev-ui-impact.mjs).
+  seedImpact(DB);
   // The Topics page's map (dev-ui-topics.mjs).
   seedTopicMap(DB);
   seedMemberSuggestions(DB);

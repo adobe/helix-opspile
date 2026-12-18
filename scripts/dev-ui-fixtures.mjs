@@ -350,6 +350,7 @@ export function menuCases(store) {
     portal: { label: 'Portal', href: portalAdminHref(), admin: true },
     cogs: { label: 'COGS', href: '/inbox/cogs', admin: true },
     experiments: { label: 'Experiments', href: experimentsHref(), admin: true },
+    impact: { label: 'Experiments, the impact', href: experimentsHref({ view: '_impact' }), admin: true },
   };
 }
 

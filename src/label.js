@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 
+import { clefJudgements } from './judgements.js';
 import { platformName } from './platforms.js';
 import { recordDead, sweepDelay, sweepsNow } from './deadjobs.js';
 import { fileCache, folderFiles } from './filecache.js';
@@ -1180,8 +1181,14 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
     );
   // The label and what the thread shows and is in by index (`thread_tech`, `thread_areas`: its
   // areas and the topics under them) at once, so that no path is asked without its answer.
+  // And what it judged, kept beside every judgement before it (src/judgements.js): whether it is
+  // resolved and how urgent, as of the latest message it read, each only where it answered.
   await env.DB.batch([label, ...threadTechStatements(env.DB, key, shown, about || {}),
-    ...threadAreaStatements(env.DB, key, { ...(topics || {}), ...inBelow })]);
+    ...threadAreaStatements(env.DB, key, { ...(topics || {}), ...inBelow }),
+    ...clefJudgements(env.DB, key, through, {
+      resolved: a.resolved ? a.resolved.noul : null,
+      urgency: a.urgency ? a.urgency.score : null,
+    }, now)]);
   const was = (before || []).map((r) => r.tech).sort();
   const is = Object.keys(shown).sort();
   const hadAreas = (areasBefore || []).map((r) => r.area).sort();

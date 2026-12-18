@@ -16,6 +16,7 @@ import { memoryEnabled, provisionTeam } from './agent/memorydb.js';
 import { agentStub } from './agent/stub.js';
 import { cogsReport } from './cogs/report.js';
 import { experimentsReport, metricsReview } from './cogs/experiments.js';
+import { impactReport } from './impact.js';
 import {
   addEvent, deleteEvent, saveMetric, savePlan,
 } from './experimentplans.js';
@@ -2626,6 +2627,8 @@ async function adminRoute(request, env, url, me) {
     case 'PUT cogs/experiments/metrics': return saveMetric(env, me, body);
     case 'POST cogs/experiments/events': return addEvent(env, me, body);
     case 'DELETE cogs/experiments/events': return deleteEvent(env, body);
+    // Its Impact view (src/impact.js): how opspile gets the cases moving.
+    case 'GET cogs/impact': return json(await impactReport(env, url));
     case 'POST cogs/rollup': return json(await rollupCogs(env));
     case 'GET topics': return json({
       latest: await latestTopicMap(env), available: Boolean(env.CONTENT && env.AI),
