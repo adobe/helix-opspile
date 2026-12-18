@@ -2392,6 +2392,42 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     },
   });
 
+  // The agent's sidebar answer cites threads of other channels by their messages' links, on
+  // Teams and on Slack: each opens in Opspile too (or on its platform, the choice), as a Slack
+  // link in a message does. The last link is to a message the inbox does not have: it stays.
+  const citedTeams = threads.get(seed({
+    ch: CHANNELS.release,
+    messages: [
+      ['lena', 2900, 'Heads-up: cached blog listings can lag behind new articles after this week\'s release.'],
+      ['priya', 2880, 'Purging the query index fixes it until the patch is out.'],
+    ],
+    reads: { dana: 'latest' },
+  }));
+  const citedSlack = threads.get(seed({
+    ch: CHANNELS.edgeQ,
+    messages: [
+      ['tom', 2600, 'Does anyone know why the blog cards miss a published article?'],
+      ['lena', 2590, 'The listing reads a stale query index. Purge it and the cards show it.'],
+    ],
+    reads: { dana: 'latest' },
+  }));
+  const teamsLink = (e) => `https://teams.microsoft.com/l/message/${encodeURIComponent(e.ch.channelId)}/${e.rootId}?parentMessageId=${e.rootId}`;
+  const slackLink = (e) => `https://acme.slack.com/archives/${e.ch.channelId}/p${e.rootId.replace('.', '')}`;
+  seed({
+    ch: CHANNELS.aemUmbrella,
+    messages: [
+      ['mei', 75, 'Our newest article is published but missing from the blog cards.'],
+    ],
+    reads: { dana: 'latest' },
+    sidebar: [
+      ['dana', 30, 'Have we seen this before?'],
+      ['agent', 29, `Yes, twice:\n\n- **Release train (Teams):** [Cached blog listings lag behind new articles](${teamsLink(citedTeams)}), with the workaround.\n- **#edge-questions:** [Blog cards miss a published article](${slackLink(citedSlack)}), the same fix.\n\nAn older one I could not open: [blog cards stale](https://acme.slack.com/archives/C0NOSUCH01/p1700000000000100).`],
+    ],
+    label: {
+      kind: 'question', next_actor: 'us', urgency: 0.8, resolved_p: 0.1,
+    },
+  });
+
   // Labeled "us", but Adobe asked last: not waiting on us, whatever the label says.
   seed({
     ch: CHANNELS.aemAcme,

@@ -1121,14 +1121,84 @@ function openSlackChoice(a) {
     slackMenu.el = el;
   }
   const el = slackMenu.el;
+  const where = linkPlatform(a.getAttribute('href'));
   el.innerHTML = `<a role="menuitem" href="${esc(a.dataset.pile)}" data-thread="${esc(a.dataset.thread)}">Open in Opspile</a>`
-    + `<a role="menuitem" href="${esc(a.getAttribute('href'))}" target="_blank" rel="noopener">Open in Slack</a>`;
+    + `<a role="menuitem" href="${esc(a.getAttribute('href'))}" target="_blank" rel="noopener">Open in ${where}</a>`;
   el.hidden = false;
   const r = a.getBoundingClientRect();
   const w = el.offsetWidth;
   const h = el.offsetHeight;
   el.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - h - 8))}px`;
   el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+}
+/**
+ * The platform a link to one of its messages is on (`Slack`, `Teams`, `Discord`), or null for
+ * any other link. `linkPlatform` names a link's platform for the choice above.
+ */
+function messageLinkPlatform(href) {
+  let url;
+  try {
+    url = new URL(String(href || ''));
+  } catch {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) return null;
+  if (url.hostname === 'teams.microsoft.com' && /^\/l\/message\/[^/]+\/\d+/.test(url.pathname)) return 'Teams';
+  if (url.hostname.endsWith('.slack.com') && /^\/archives\/[^/]+\/p\d{16}/.test(url.pathname)) return 'Slack';
+  if (/^(?:www\.)?discord\.com$/.test(url.hostname) && /^\/channels\/\d+\/\d+(?:\/\d+)?\/?$/.test(url.pathname)) return 'Discord';
+  return null;
+}
+const linkPlatform = (href) => messageLinkPlatform(href) || 'Slack';
+// Links in the sidebar to messages on Slack, Teams or Discord: the agent cites the threads it
+// found (in other channels too) by such links. Each one opens in Opspile as well, as a Slack
+// permalink in the thread's messages does (`slackOf`): the page asks which thread a link is
+// to (POST /api/thread/resolve, which answers only with a thread the viewer may see, else 404)
+// once a page, and draws the sidebar again. Only a 404 is kept as "none": a lookup that
+// failed is asked again with a later drawing, after SIDE_LINK_RETRY_MS.
+const sideLinks = new Map();
+const sideLinksAsked = new Map();
+const SIDE_LINK_RETRY_MS = 30_000;
+const SIDE_LINKS_MAX = 500;
+let sideLinksRedraw = null;
+async function resolveSideLink(key, href) {
+  sideLinksAsked.set(href, Date.now());
+  let res;
+  try {
+    res = await request('POST', '/api/thread/resolve', { ref: href });
+  } catch {
+    return;
+  }
+  if (res.ok && res.data?.thread) sideLinks.set(href, { thread: res.data.thread });
+  else if (res.status === 404) sideLinks.set(href, null);
+  else return;
+  sideLinksAsked.delete(href);
+  if (sideLinks.size > SIDE_LINKS_MAX) sideLinks.delete(sideLinks.keys().next().value);
+  if (!res.data?.thread) return;
+  // Drawn again once for the links found together.
+  clearTimeout(sideLinksRedraw);
+  sideLinksRedraw = setTimeout(() => showSide(key), 0);
+}
+/**
+ * A sidebar message's HTML (`md`'s) with its links to messages of threads the inbox has made
+ * a choice: Opspile or the platform. Links it asks about now stay as they are until then.
+ */
+function sideLinked(key, html) {
+  return html.replace(/<a\b[^>]*>/g, (open) => {
+    if (/\bdata-(?:pile|thread|inbox)=/.test(open)) return open;
+    const href = /\bhref="([^"]*)"/.exec(open);
+    const raw = href ? attrText(href[1]) : '';
+    const where = raw && messageLinkPlatform(raw);
+    if (!where) return open;
+    const hit = sideLinks.get(raw);
+    if (hit === undefined) {
+      const asked = sideLinksAsked.get(raw);
+      if (!asked || Date.now() - asked > SIDE_LINK_RETRY_MS) resolveSideLink(key, raw);
+      return open;
+    }
+    if (!hit) return open;
+    const attrs = `data-pile="${esc(pileHref(hit.thread))}" data-thread="${esc(hit.thread)}" aria-haspopup="menu" title="Open in Opspile or ${where}"`;
+    return open.replace(/ title="[^"]*"/, '').replace('<a ', `<a ${attrs} `);
+  });
 }
 /** Letters and digits only, lowercased: `Acme Corp` and `acme-corp` are the same name. */
 const bareName = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -5668,11 +5738,11 @@ function sideTo(key, run) {
 function sideMessage(key, m) {
   if (m.role === 'agent') {
     return `<div class="sm agent ${m.state === 'failed' ? 'failed' : ''}" data-sm="${esc(m.id)}"><span class="face">${avatar(AGENT_NAME, '/icon-192.png')}</span>
-      <div class="col"><div class="who"><b>${AGENT_NAME}</b> ${timeTag(m.at)}</div><div class="bubble">${md(m.body, key)}</div></div></div>`;
+      <div class="col"><div class="who"><b>${AGENT_NAME}</b> ${timeTag(m.at)}</div><div class="bubble">${sideLinked(key, md(m.body, key))}</div></div></div>`;
   }
   const name = m.by?.name || 'Someone';
   return `<div class="sm person ${m.by?.id === state.me.id ? 'mine' : ''} ${m.pending ? 'pending' : ''}" data-sm="${esc(m.id)}"><span class="face">${avatar(name, faceOf(name))}</span>
-    <div class="col"><div class="who"><b>${esc(name)}</b> ${m.pending ? 'sending…' : timeTag(m.at)}</div><div class="bubble">${md(m.body, key)}</div></div></div>`;
+    <div class="col"><div class="who"><b>${esc(name)}</b> ${m.pending ? 'sending…' : timeTag(m.at)}</div><div class="bubble">${sideLinked(key, md(m.body, key))}</div></div></div>`;
 }
 
 /** Whether the agent is seen working on its answer in `run` (`last`: the thread's latest run). */

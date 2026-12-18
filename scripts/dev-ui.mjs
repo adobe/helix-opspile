@@ -2078,6 +2078,42 @@ function agentTurn(entry, { asked = false } = {}) {
  */
 const DEV_READ_MEMBERS = 8;
 
+/**
+ * As src/api.js `/api/thread/resolve`: the entry a thread key or a link to one of its messages
+ * names (Slack, Teams, Discord: src/agent/history.js `resolveAnyThread`), where Dana may see it,
+ * else null.
+ */
+function resolveRef(ref) {
+  const s = String(ref || '').trim();
+  let own = store.threads.get(s);
+  if (!own) {
+    let u;
+    try {
+      u = new URL(s);
+    } catch {
+      return null;
+    }
+    const slack = /\/archives\/([^/]+)\/p(\d{10})(\d{6})/.exec(u.pathname);
+    const teams = /\/l\/message\/([^/]+)\/(\d+)/.exec(u.pathname);
+    const discord = /\/channels\/[^/]+\/(\d+)\/(\d+)/.exec(u.pathname);
+    let channel = null;
+    let id = null;
+    if (slack) {
+      [, channel] = slack;
+      id = `${slack[2]}.${slack[3]}`;
+    } else if (teams) {
+      channel = decodeURIComponent(teams[1]);
+      [, , id] = teams;
+    } else if (discord) {
+      [, channel, id] = discord;
+    }
+    own = channel && [...store.threads.values()].find((e) => e.ch.channelId === channel
+      && e.messages.some((m) => m.id === id));
+  }
+  const entry = own && store.threads.get(own.row.logical_thread || own.key);
+  return entry && entry.ch.kind !== 'ignore' && maySee(entry) ? entry.row.thread : null;
+}
+
 function thread(asked) {
   const own = store.threads.get(asked);
   const entry = own && store.threads.get(own.row.logical_thread || asked);
@@ -3210,6 +3246,11 @@ async function api(req, res, url) {
     return json(res, {
       ...search(team, url.searchParams.get('q')), kb: await searchKb([team], url.searchParams.get('q')),
     });
+  }
+  if (url.pathname === '/api/thread/resolve' && req.method === 'POST') {
+    const { ref } = await readJson(req);
+    const found = resolveRef(ref);
+    return found ? json(res, { thread: found }) : json(res, { error: 'not found' }, 404);
   }
   if (url.pathname === '/api/thread') {
     const result = thread(url.searchParams.get('thread'));
