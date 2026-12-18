@@ -1333,7 +1333,7 @@ function secretsBlock(t) {
   let form = '';
   if (mayEdit()) form = editing ? secretForm(editing) : '<div class="srow"><span class="acts"><button type="button" id="sNew">Add a secret</button></span></div>';
   return `<div class="secrets">
-    <div class="sub">API keys for ${esc(whose)}, used in the shell as $NAME. Agents never see the values.</div>
+    <div class="sub">API keys for ${esc(whose)}, used in the shell as $NAME. Agents never see the values.${b.kind === 'team' ? ' Also lent to other teams\' threads in this team\'s inbox, once one of its people posts in them.' : ''}</div>
     ${rows || '<div class="none">No secrets yet.</div>'}
     ${form}
   </div>`;

@@ -20,7 +20,7 @@ import { Bash, InMemoryFs } from 'just-bash';
 import { COMPUTER_CWD, computerEnv } from '../src/agent/computer.js';
 import {
   agentScope, forward, hostAllowed, nameProblem, parseHosts, placeholder, scrubber, secretsFor,
-  shellEnv,
+  secretsNote, shellEnv,
 } from '../src/agent/secrets.js';
 import { agentToolsExtension } from '../src/agent/tools.js';
 import { threadReferer } from '../src/agent/referer.js';
@@ -245,8 +245,12 @@ describe('agent secrets', () => {
 
   it('of the team win over the customer\'s, for its agents', async () => {
     const e = await withSecrets();
-    assert.deepEqual(await agentScope(e, SLACK), { team: 'helix', org: 'acme', thread: SLACK });
-    assert.deepEqual(await agentScope(e, 'kb:helix:acme'), { team: 'helix', org: 'acme', thread: null });
+    assert.deepEqual(await agentScope(e, SLACK), {
+      team: 'helix', org: 'acme', thread: SLACK, lenders: [],
+    });
+    assert.deepEqual(await agentScope(e, 'kb:helix:acme'), {
+      team: 'helix', org: 'acme', thread: null, lenders: [],
+    });
     const list = await secretsFor(e, { team: 'helix', org: 'acme' });
     assert.deepEqual(list.map((s) => [s.name, s.scope, s.hosts]), [
       ['ACME_API_KEY', 'team', ['api.acme.example']],
@@ -256,6 +260,146 @@ describe('agent secrets', () => {
       ['ACME_API_KEY', 'org'], ['ACME_USER', 'org'],
     ]);
     assert.deepEqual(await secretsFor(e, { team: 'edge', org: 'globex' }), []);
+  });
+});
+
+/**
+ * A thread of the edge team's channel C2 (acme's), in helix's inbox too: shared with it, or
+ * followed by it for a technology the thread shows (`follow`).
+ */
+function edgeThread(e, { follow = false } = {}) {
+  const key = 'slack:E1:C2:1792584000.000300';
+  e.DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
+      kind, channel_name, path, any_at, updated_at)
+    VALUES (?, 'slack', 'E1', 'C2', '1792584000.000300', 'acme', 'edge', 'channel', 'aem-acme-2',
+      'channels/y/', '2026-10-21T10:00:00Z', '2026-10-21T10:00:00Z')`).run(key);
+  if (follow) {
+    e.DB.sqlite.exec(`INSERT INTO thread_tech (thread, tech, p) VALUES ('${key}', 'acme-cdn', 0.9);
+      INSERT INTO team_follows (team, tech, added_at) VALUES ('helix', 'acme-cdn', '2026-10-20T09:00:00Z')`);
+  } else {
+    e.DB.sqlite.exec(`INSERT INTO channel_teams (source, channel_id, team, added_at)
+      VALUES ('slack', 'C2', 'helix', '2026-10-20T09:00:00Z')`);
+  }
+  return key;
+}
+
+/** A message of person `person` in thread `key`: `counted` 0 for the app's, `deleted` 1. */
+function postIn(e, key, person, { id = `m${Math.random()}`, counted = 1, deleted = 0 } = {}) {
+  e.DB.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, person,
+      staff, counted, deleted) VALUES ('slack', 'E1', 'C2', ?, ?, '2026-10-21T11:00:00Z', ?, 1, ?, ?)`)
+    .run(id, key, person, counted, deleted);
+}
+
+describe('secrets another team lends', () => {
+  it('are lent to a thread in its inbox once one of its people posted in it', async () => {
+    const e = await withSecrets();
+    const key = edgeThread(e);
+    const names = async () => (await secretsFor(e, await agentScope(e, key)))
+      .map((s) => [s.name, s.scope, s.lentBy || null]);
+    // Shared with helix, but nobody of helix posted: only the customer's.
+    assert.deepEqual((await agentScope(e, key)).lenders, []);
+    assert.deepEqual(await names(), [['ACME_API_KEY', 'org', null], ['ACME_USER', 'org', null]]);
+    await call(e, manager, 'POST', '/api/kb/tools/secrets', {
+      repo: 'kb-team-helix', name: 'HELIX_TOOL_KEY', value: 'made-up-helix-tool', hosts: 'tool.helix.example',
+    });
+    // The app's message, a deleted one, and a customer's do not count.
+    postIn(e, key, CY.id, { counted: 0 });
+    postIn(e, key, CY.id, { deleted: 1 });
+    postIn(e, key, null);
+    assert.deepEqual((await agentScope(e, key)).lenders, []);
+    postIn(e, key, CY.id);
+    assert.deepEqual((await agentScope(e, key)).lenders, ['helix']);
+    // The customer's ACME_API_KEY wins over helix's of the same name; helix's own is lent.
+    assert.deepEqual(await names(), [
+      ['ACME_API_KEY', 'org', null], ['ACME_USER', 'org', null], ['HELIX_TOOL_KEY', 'team', 'helix'],
+    ]);
+    const lent = (await secretsFor(e, await agentScope(e, key))).find((s) => s.lentBy);
+    assert.equal(lent.lenderName, 'Helix');
+    assert.match(secretsNote([lent]), /- \$HELIX_TOOL_KEY, sent to tool\.helix\.example, lent by Helix/);
+    assert.match(secretsNote([lent]), /lent by another team is that team's/);
+    // Its own thread has nothing lent, and never the team it is filed under.
+    assert.deepEqual((await agentScope(e, SLACK)).lenders, []);
+  });
+
+  it('are lent by a team that follows what the thread shows, as by a share', async () => {
+    const e = await withSecrets();
+    const key = edgeThread(e, { follow: true });
+    postIn(e, key, BO.id);
+    assert.deepEqual((await agentScope(e, key)).lenders, ['helix']);
+  });
+
+  it('are not lent by a team that has the thread only because it holds channels', async () => {
+    const e = await withSecrets();
+    const key = edgeThread(e);
+    e.DB.sqlite.exec(`INSERT INTO channel_teams (source, channel_id, team, added_at)
+      VALUES ('slack', 'C2', 'admin', '2026-10-20T09:00:00Z')`);
+    postIn(e, key, ADA.id);
+    assert.deepEqual((await agentScope(e, key)).lenders, []);
+  });
+
+  it('keep the filing team\'s names, and a name two lenders have is lent by neither', async () => {
+    const e = await withSecrets();
+    const key = edgeThread(e);
+    e.DB.sqlite.exec(`INSERT INTO teams (slug, name) VALUES ('optel', 'Optel');
+      INSERT INTO people (id, email, name, staff) VALUES (4, 'di@staff.example', 'Di', 1);
+      INSERT INTO team_members (team, person) VALUES ('optel', 4);
+      INSERT INTO channel_teams (source, channel_id, team, added_at)
+        VALUES ('slack', 'C2', 'optel', '2026-10-20T10:00:00Z')`);
+    const edgeManager = { ...BO, teams: [{ slug: 'edge', role: 'manager' }] };
+    const optelManager = { ...BO, teams: [{ slug: 'optel', role: 'manager' }] };
+    for (const [me, repo, name] of [
+      [manager, 'kb-team-helix', 'SHARED_KEY'], [optelManager, 'kb-team-optel', 'SHARED_KEY'],
+      [optelManager, 'kb-team-optel', 'OPTEL_KEY'], [manager, 'kb-team-helix', 'EDGE_KEY'],
+      [edgeManager, 'kb-team-edge', 'EDGE_KEY'],
+    ]) {
+      e.DB.sqlite.prepare(`INSERT OR IGNORE INTO knowledge_bases (repo, kind, slug, remote, created_at)
+        VALUES (?, 'team', ?, 'x', '2026-10-20T09:00:00Z')`).run(repo, repo.slice(8));
+      // eslint-disable-next-line no-await-in-loop
+      const res = await call(e, me, 'POST', '/api/kb/tools/secrets', {
+        repo, name, value: `made-up-${repo}-${name}`, hosts: 'api.example.com',
+      });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+    }
+    postIn(e, key, CY.id);
+    postIn(e, key, 4);
+    assert.deepEqual((await agentScope(e, key)).lenders, ['helix', 'optel']);
+    const list = await secretsFor(e, await agentScope(e, key));
+    assert.deepEqual(list.map((s) => [s.name, s.scope, s.lentBy || null]), [
+      ['EDGE_KEY', 'team', null], ['ACME_API_KEY', 'org', null], ['ACME_USER', 'org', null],
+      ['OPTEL_KEY', 'team', 'optel'],
+    ]);
+  });
+
+  it('are lent by each team of someone on several of them, who brings them all', async () => {
+    const e = await withSecrets();
+    const key = edgeThread(e);
+    e.DB.sqlite.exec(`INSERT INTO teams (slug, name) VALUES ('optel', 'Optel');
+      INSERT INTO team_members (team, person) VALUES ('optel', ${CY.id});
+      INSERT INTO channel_teams (source, channel_id, team, added_at)
+        VALUES ('slack', 'C2', 'optel', '2026-10-20T10:00:00Z')`);
+    // Cy is on helix and optel, which both have the thread.
+    postIn(e, key, CY.id);
+    assert.deepEqual((await agentScope(e, key)).lenders, ['helix', 'optel']);
+  });
+
+  it('go out through the gateway while lent, and are refused once the post is gone', async () => {
+    const e = await withSecrets();
+    const key = edgeThread(e);
+    await call(e, manager, 'POST', '/api/kb/tools/secrets', {
+      repo: 'kb-team-helix', name: 'HELIX_TOOL_KEY', value: 'made-up-helix-tool', hosts: 'tool.helix.example',
+    });
+    const net = network();
+    const ask = () => quietly(() => forward(e, { agent: key }, new Request('https://tool.helix.example/v1', {
+      headers: { authorization: `Bearer ${placeholder('HELIX_TOOL_KEY')}` },
+    }), { fetch: net.fetch }));
+    assert.equal((await ask()).status, 403);
+    postIn(e, key, CY.id, { id: 'm1' });
+    assert.equal((await ask()).status, 200);
+    assert.equal(net.sent[0].request.headers.get('authorization'), 'Bearer made-up-helix-tool');
+    assert.equal(net.sent[0].request.headers.get('referer'), threadReferer(e, key));
+    e.DB.sqlite.exec("UPDATE messages SET deleted = 1 WHERE id = 'm1'");
+    assert.equal((await ask()).status, 403);
+    assert.equal(net.sent.length, 1);
   });
 });
 
