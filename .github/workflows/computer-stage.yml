@@ -117,6 +117,7 @@ on:
       - 'src/ownposts.js'
       - 'src/partnerrequests.js'
       - 'src/partners.js'
+      - 'src/personname.js'
       - 'src/personsql.js'
       - 'src/platforms.js'
       - 'src/portal/ids.js'

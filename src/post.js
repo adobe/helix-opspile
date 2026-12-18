@@ -28,6 +28,7 @@ import { suggestMentions } from './mention-match.js';
 import { withoutPlaceholders } from './markdown.js';
 import { holdAt, markdownToMrkdwn } from './mrkdwn.js';
 import { commonMarkText, readMarkdown } from './mdast.js';
+import { personNameKey } from './personname.js';
 import { mentionCandidates, mentionRuns } from './profiles.js';
 import {
   inPersonalView, personalChannels, sharesByChannel, teamsOf,
@@ -1024,6 +1025,10 @@ export function mailOutside(text, mentions, outside, bot = DEFAULT_ADMIN_BOT) {
  * call them into a channel that may be another customer's, and name them to it. The mention
  * keeps the name it was written with.
  *
+ * A name of two words or more that is nobody's exactly is that of the people of the channel who
+ * have it in another order or with a suffix (`personNameKey`): Teams tenants name people `Last,
+ * First`, `Last First` or `First Last (Company)`, and an agent writes `@First Last`.
+ *
  * Each `@` is the longest name it may stand for that is anyone's (`mentionRuns`): when that one
  * stays text, so do its first words, which another account may have ("@Ada Lovelace" of two
  * Adas Lovelace in the channel is no mention of a third, "Ada"). Mentions are by name, not by
@@ -1036,7 +1041,14 @@ export async function mentionsByName(env, t, texts, { strangers = true } = {}) {
     return [];
   }
   const key = t.logical_thread || t.thread || '';
-  const [{ results }, { results: bots }, { results: posters }] = await Promise.all([
+  // The names as written, of two words or more, that may name someone of the channel by
+  // another order or a suffix (`personNameKey`): `@Kai Moreau` of `Moreau, Kai (Acme)`.
+  const loose = [...new Set(runs.flat().map((c) => c.name))]
+    .filter((n) => personNameKey(n).includes(' ')
+      && texts.some((x) => String(x || '').includes(`@${n}`)));
+  const [
+    { results }, { results: bots }, { results: posters }, { results: members },
+  ] = await Promise.all([
     env.DB.prepare(`SELECT i.user_id AS id, ${NAME} AS name, i.person,
       MAX(COALESCE(p.staff, 0), COALESCE(i.staff, 0)) AS staff
       ${ACCOUNTS} AND ${NAME} IN (SELECT value FROM json_each(?))`)
@@ -1049,18 +1061,45 @@ export async function mentionsByName(env, t, texts, { strangers = true } = {}) {
     key ? env.DB.prepare(`SELECT DISTINCT author_key FROM messages
       WHERE thread IN (SELECT thread FROM threads WHERE thread = ? OR logical_thread = ?)`)
       .bind(key, key).all() : { results: [] },
+    loose.length ? env.DB.prepare(`SELECT i.user_id AS id, ${NAME} AS name, i.person,
+        MAX(COALESCE(p.staff, 0), COALESCE(i.staff, 0)) AS staff
+      FROM identities i LEFT JOIN people p ON p.id = i.person
+      WHERE i.source = ?1 AND i.tenant = ?2 AND i.kind = 'person' AND ${NAME} IS NOT NULL
+        AND i.user_id IN (${CHANNEL_PEOPLE})`).bind(...placeArgs(t)).all() : { results: [] },
   ]);
   const found = [
     ...(results || []).map((r) => ({ ...r, kind: 'person' })),
     ...(bots || []).map((r) => ({ ...r, kind: 'bot' })),
   ];
   const byName = new Map();
-  for (const a of found) {
-    const ids = byName.get(a.name) || new Map();
+  const add = (name, a) => {
+    const ids = byName.get(name) || new Map();
     if (!ids.has(a.id)) {
       ids.set(a.id, a);
     }
-    byName.set(a.name, ids);
+    byName.set(name, ids);
+  };
+  for (const a of found) {
+    add(a.name, a);
+  }
+  // At an `@` whose longest name anyone has exactly is shorter, a longer written name is the
+  // channel's people's of the same key. Exactly, it may be a colleague outside the channel,
+  // whom another order does not make a customer in it; and `@Di Duck (she/her)` is no
+  // second mention of hers as `@Di Duck`.
+  const byKey = new Map();
+  for (const r of members || []) {
+    const k = personNameKey(r.name);
+    byKey.set(k, [...(byKey.get(k) || []), { ...r, kind: 'person' }]);
+  }
+  const written = new Set(loose);
+  for (const run of byKey.size ? runs : []) {
+    const exact = Math.max(0, ...run.filter((c) => byName.has(c.name)).map((c) => c.words));
+    for (const c of run.filter((x) => x.words > exact && written.has(x.name))) {
+      for (const a of byKey.get(personNameKey(c.name)) || []) {
+        add(c.name, a);
+        found.push(a);
+      }
+    }
   }
   const people = found.filter((a) => a.kind === 'person').map((a) => a.id);
   const reached = await keptAccounts(env, t, { ids: people });
@@ -1105,7 +1144,7 @@ export async function mentionsByName(env, t, texts, { strangers = true } = {}) {
     }
   }
   return [...picked].filter(([name, a]) => a && !blocked.has(name))
-    .map(([, a]) => ({ id: a.id, name: a.name, kind: a.kind }));
+    .map(([name, a]) => ({ id: a.id, name, kind: a.kind }));
 }
 
 /**

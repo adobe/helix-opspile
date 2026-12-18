@@ -915,9 +915,11 @@ own workspace that takes over), and so are the embedded portal accounts of one a
 identity provider verified (two IMS profiles of one end user: `identities.merge_email`, migration
 0114, [One person, several profiles](PORTAL-INTEGRATION.md#one-person-several-profiles)), which is
 a merge key only: it is not their `email`, links them to no person of D1 and makes nobody staff
-by its domain. Two accounts outside Adobe of different mail addresses, named the
-same (without accents, case or punctuation), of which both posted, may be one person too: a new
-job, the agency's address and the customer's, a second address. A name alone merges nobody, so
+by its domain. Two accounts outside Adobe of different mail addresses, named the same (without
+accents, case, punctuation or what is in parentheses after it, its words in any order:
+`personNameKey`, so Teams' `MOREAU,KAI (Agency)` is Slack's `Kai Moreau`), of which both
+posted, may be one person too: a new job, the agency's address and the customer's, a second
+address. A name alone merges nobody, so
 each such pair is a thread of the admin team's inbox ("Requests as threads", below; kind
 `person`, `src/accountpairs.js`), which says one person or two people (`PUT
 /api/admin/account-pairs`, `account_pairs`, migration 0106); what it said stays, also once the
@@ -5218,7 +5220,10 @@ Nothing is kept between calls: no lifecycle.
 of several in it, the one who posted in the thread; otherwise it stays text. Someone outside
 Adobe who is not in the channel is never one: the name may be another customer's guest. And an
 `@` stands for the longest name that is anyone's, so when "@Ada Lovelace" stays text, "@Ada" of
-it is not a mention of a third person named Ada either. Where a channel's members are not
+it is not a mention of a third person named Ada either. A name of two words or more that nobody
+has exactly is that of the channel's people who write it in another order or with a suffix
+(`personNameKey` in `src/personname.js`): Teams tenants name people `Last, First`, `LAST,FIRST
+(Company)` or `Last First`, and an agent writes `@First Last`. Where a channel's members are not
 listed in full (a Teams shared channel, a list cut short), a customer who never posted there stays
 text too: the safe side. The tool's answer says whom it tags and, when an `@` tags nobody, why it
 may not have (src/agent/tools.js `taggedNote`), so the agent can check with `find_member`.
@@ -6990,7 +6995,8 @@ link to it in the editor, or that there is none yet. That is the one request a c
 (`GET /api/person`, `src/kbpeople.js`), once per thread and person in a page: the Worker finds
 the Contact by the account's mail address (`resource: mailto:`), else by any name it goes by
 (the platform's name, handle and display names; the Contact's file name, title and `aliases`,
-compared as `personSlug` makes them, so `Ops, Dana` is `dana-ops`), in the knowledge bases the
+compared as `personSlug` makes them, so `Ops, Dana` is `dana-ops`; else, of two words or more, in
+any order, as `personNameKey` makes them, so `Ops Dana` is too), in the knowledge bases the
 viewer may read (src/kbaccess.js), and never sends the address. Contacts are parsed once per
 blob and isolate. Bots have none. A click on someone's picture in the thread or the list (or the
 card's *What should I know about …?*) opens the thread, enters its sidebar and asks its agent
