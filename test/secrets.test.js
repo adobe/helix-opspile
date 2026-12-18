@@ -370,6 +370,25 @@ describe('secrets another team lends', () => {
     ]);
   });
 
+  it('are not lent by the post of someone on two lending teams, who posted for one of them', async () => {
+    const e = await withSecrets();
+    const key = edgeThread(e);
+    e.DB.sqlite.exec(`INSERT INTO teams (slug, name) VALUES ('optel', 'Optel');
+      INSERT INTO team_members (team, person) VALUES ('optel', ${CY.id});
+      INSERT INTO channel_teams (source, channel_id, team, added_at)
+        VALUES ('slack', 'C2', 'optel', '2026-10-20T10:00:00Z')`);
+    // Cy is on helix and optel, which both have the thread: whose was the post?
+    postIn(e, key, CY.id);
+    assert.deepEqual((await agentScope(e, key)).lenders, []);
+    // Bo is on helix only: helix lends, optel still does not.
+    postIn(e, key, BO.id);
+    assert.deepEqual((await agentScope(e, key)).lenders, ['helix']);
+    // Being on the filing team, or on admin, does not make a post unclear.
+    e.DB.sqlite.exec(`INSERT INTO team_members (team, person) VALUES ('edge', ${BO.id}),
+      ('admin', ${BO.id})`);
+    assert.deepEqual((await agentScope(e, key)).lenders, ['helix']);
+  });
+
   it('go out through the gateway while lent, and are refused once the post is gone', async () => {
     const e = await withSecrets();
     const key = edgeThread(e);
