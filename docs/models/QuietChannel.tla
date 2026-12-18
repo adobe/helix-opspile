@@ -14,11 +14,16 @@
    root's bot; `exempt`), at any time, a row of its from before there or not; `listed` is how
    many messages it had then.
    A post of someone who uses the inbox, in thread p, is a normalizer job of these steps, each one
-   D1 statement or one call:
-     Note     noteInboxPost's upsert: the channel is awake      (FixOrder: before Select)
+   D1 statement or one call. Post i is at time i (`inbox_posts.at`), and the jobs run in any order;
+   `latest` is the post `inbox_posts` keeps (0: none, or one from before):
+     Note     noteInboxPost's upsert (FixOrder: before Select): a post later than the one kept is
+              written, and the channel is awake; the one kept, its job delivered again
+              (FixReplay), is written the same. Written, it goes on to Select; not (an older one,
+              or without FixReplay the one kept), to the message's own poke alone
      Select   wake: SELECT thread FROM quiet_skips              (the rows as they are then)
      Poke     wake's pokes of those, then the message's own poke (`processKey`: after the note);
-              a send the queue refuses throws, and the job is delivered again (from Note)
+              a read or a send the queue refuses throws, and the job is delivered again: from
+              Note, which finds its post kept (or a later one)
    An agent's job (`tell`; one at a time per agent: `deliver` runs them in turn) is:
      Read     the entry's messages after its mark (pile 2): none unseen is the end
      Check    `awake`'s read of the channel and of its own row: awake, it goes on (Clear where it
@@ -48,7 +53,7 @@
 
    Code (compared with this model; `npm run models -- --stamp QuietChannel` after comparing):
      src/quiet.js wake af51c7b1
-     src/quiet.js noteInboxPost 6094c67f
+     src/quiet.js noteInboxPost 49f41e0a
      src/quiet.js stateOf 7cbcc1dd
      src/quiet.js exempt 12b0c506
      src/quiet.js awake e3291e90
@@ -64,14 +69,15 @@ CONSTANTS NT,          \* threads of the channel
           MaxFail,     \* jobs that throw and are delivered again, in all
           FixRecheck,  \* an agent that wrote its row reads the channel again, which decides
           FixOrder,    \* a post writes inbox_posts before it reads the rows
-          FixExempt    \* a listed agent's turn is taken, whatever the channel
+          FixExempt,   \* a listed agent's turn is taken, whatever the channel
+          FixReplay    \* the post kept, its job delivered again, reads the rows again
 
 Threads == 1..NT
 Posts == 1..MaxPost
 
-VARIABLES arrived, mark, awake, rows, queued, apc, seen, ppc, pthread, sel,
+VARIABLES arrived, mark, awake, rows, queued, apc, seen, ppc, pthread, sel, latest,
           msgs, expires, fails, exempt, listed
-vars == <<arrived, mark, awake, rows, queued, apc, seen, ppc, pthread, sel,
+vars == <<arrived, mark, awake, rows, queued, apc, seen, ppc, pthread, sel, latest,
           msgs, expires, fails, exempt, listed>>
 
 \* Quiet from the start: nobody who uses the inbox posted in the last week.
@@ -80,12 +86,12 @@ Init == /\ arrived = [t \in Threads |-> 0] /\ mark = [t \in Threads |-> 0]
         /\ queued = [t \in Threads |-> 0]
         /\ apc = [t \in Threads |-> "idle"] /\ seen = [t \in Threads |-> 0]
         /\ ppc = [i \in Posts |-> "none"] /\ pthread = [i \in Posts |-> 1]
-        /\ sel = [i \in Posts |-> {}]
+        /\ sel = [i \in Posts |-> {}] /\ latest = 0
         /\ msgs = 0 /\ expires = 0 /\ fails = 0
         /\ exempt = [t \in Threads |-> FALSE] /\ listed = [t \in Threads |-> 0]
 
 Agents == <<apc, seen>>
-PostVars == <<ppc, pthread, sel>>
+PostVars == <<ppc, pthread, sel, latest>>
 
 \* A message from outside the inbox: its thread's agent is poked.
 Arrive(t) == /\ msgs < MaxMsg
@@ -105,20 +111,26 @@ Post(i, t) == /\ ppc[i] = "none"
               /\ arrived' = [arrived EXCEPT ![t] = @ + 1]
               /\ pthread' = [pthread EXCEPT ![i] = t]
               /\ ppc' = [ppc EXCEPT ![i] = IF FixOrder THEN "note" ELSE "select"]
-              /\ UNCHANGED <<mark, awake, rows, queued, Agents, sel, msgs, expires, fails, exempt,
-                             listed>>
+              /\ UNCHANGED <<mark, awake, rows, queued, Agents, sel, latest, msgs, expires, fails,
+                             exempt, listed>>
+
+\* Whether post i's upsert writes: later than the one kept, or (FixReplay) the one kept.
+Writes(i) == latest < i \/ (FixReplay /\ latest = i)
 
 Note(i) == /\ ppc[i] = "note"
-           /\ awake' = TRUE
-           /\ ppc' = [ppc EXCEPT ![i] = IF FixOrder THEN "select" ELSE "poke"]
-           /\ UNCHANGED <<arrived, mark, rows, queued, Agents, pthread, sel, msgs, expires, fails,
+           /\ latest' = IF latest < i THEN i ELSE latest
+           /\ awake' = (latest < i \/ awake)
+           /\ ppc' = [ppc EXCEPT ![i] = IF FixOrder /\ Writes(i) THEN "select" ELSE "poke"]
+           \* Not written, it wakes nobody: the message's own poke alone.
+           /\ sel' = IF FixOrder /\ ~Writes(i) THEN [sel EXCEPT ![i] = {}] ELSE sel
+           /\ UNCHANGED <<arrived, mark, rows, queued, Agents, pthread, msgs, expires, fails,
                           exempt, listed>>
 
 Select(i) == /\ ppc[i] = "select"
              /\ sel' = [sel EXCEPT ![i] = rows]
              /\ ppc' = [ppc EXCEPT ![i] = IF FixOrder THEN "poke" ELSE "note"]
-             /\ UNCHANGED <<arrived, mark, awake, rows, queued, Agents, pthread, msgs, expires,
-                            fails, exempt, listed>>
+             /\ UNCHANGED <<arrived, mark, awake, rows, queued, Agents, pthread, latest, msgs,
+                            expires, fails, exempt, listed>>
 
 Poke(i) == /\ ppc[i] = "poke"
            /\ \/ /\ queued' = [t \in Threads |->
@@ -129,8 +141,8 @@ Poke(i) == /\ ppc[i] = "poke"
                  /\ fails' = fails + 1
                  /\ ppc' = [ppc EXCEPT ![i] = IF FixOrder THEN "note" ELSE "select"]
                  /\ UNCHANGED queued
-           /\ UNCHANGED <<arrived, mark, awake, rows, Agents, pthread, sel, msgs, expires, exempt,
-                          listed>>
+           /\ UNCHANGED <<arrived, mark, awake, rows, Agents, pthread, sel, latest, msgs, expires,
+                          exempt, listed>>
 
 \* An agent's job: the messages after its mark.
 Read(t) == /\ apc[t] = "idle" /\ queued[t] > 0
@@ -199,6 +211,7 @@ TypeOK == /\ awake \in BOOLEAN /\ rows \subseteq Threads
           /\ exempt \in [Threads -> BOOLEAN] /\ listed \in [Threads -> Nat]
           /\ apc \in [Threads -> {"idle", "check", "insert", "recheck", "clear", "deliver"}]
           /\ ppc \in [Posts -> {"none", "note", "select", "poke", "done"}]
+          /\ latest \in 0..MaxPost
 
 \* Nothing queued or running: every job is done, and every post's.
 Settled == /\ \A t \in Threads : apc[t] = "idle" /\ queued[t] = 0

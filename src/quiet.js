@@ -99,7 +99,8 @@ export const isQuiet = (at, now = Date.now()) => !at || Date.parse(at) <= now - 
 /**
  * The agents that let messages pass in channel `channelId` (its `quiet_skips`), each poked: it
  * reads its thread as it is, and clears its row once it takes the turn (`awake`). A row stays
- * until then, so a poke that was lost is made again by the next post. How many were poked.
+ * until then, so a poke that was lost is made again by the next post, or by its own job delivered
+ * again (`noteInboxPost`), and one made twice is harmless. How many were poked.
  */
 export async function wake(env, channelId) {
   const { results } = await env.DB.prepare(`SELECT thread FROM quiet_skips WHERE channel_id = ?
@@ -125,7 +126,10 @@ export async function wake(env, channelId) {
  * A post in channel `channelId` at `at` by `person` (a `people` id): the channel's latest by
  * someone who uses the inbox, when `person` is one, or `inbox` (posted from the inbox itself, as
  * the app), and later than the one kept; then the agents that let messages pass there are woken.
- * One statement, and a read when it was written. Whether it was.
+ * The post kept already (its `at` and `person`: the queue delivering its job again, after a wake
+ * that failed) is written again, the same, and wakes them again: a poke is harmless to repeat,
+ * since a row stays until its agent takes its turn. One statement, and a read when it was
+ * written. Whether it was; a wake that fails throws, and the job is delivered again.
  */
 export async function noteInboxPost(env, {
   channelId, person, at, inbox = false,
@@ -138,7 +142,8 @@ export async function noteInboxPost(env, {
       SELECT ?1, ?2, ?3 WHERE ?4 = 1
         OR EXISTS (SELECT 1 FROM watermarks WHERE person = ?3 AND via = 'open')
     ON CONFLICT (channel_id) DO UPDATE SET at = excluded.at, person = excluded.person
-      WHERE excluded.at > inbox_posts.at`)
+      WHERE excluded.at > inbox_posts.at
+        OR (excluded.at = inbox_posts.at AND excluded.person = inbox_posts.person)`)
     .bind(String(channelId), String(at), Number(person), inbox ? 1 : 0).run();
   if (!res.meta || !res.meta.changes) {
     return false;
