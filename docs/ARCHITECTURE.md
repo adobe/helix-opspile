@@ -6852,7 +6852,9 @@ metric has a level, from what an experiment wants to what tells how it gets ther
   not count), *answered within a day* (a day old, and answered within it by our side: a person's
   post, a draft sent, the agent's own post), and *cost per resolved thread*. Per thread, so they
   count hundreds where the drafts count dozens; decide by them where the experiment is large
-  enough;
+  enough. And the Impact view's, as paces (below, "Impact as an experiment's metrics"):
+  *resolution pace*, *resolved within a week of the reply*, *de-escalation pace* and *first reply
+  pace*;
 - **value**, what the agent's work came to: *acceptance*, *cost per accepted draft*, *cost per
   reply*, and *engaged, then answered* (of the threads where someone engaged the agent, in its
   sidebar or by a decision on its draft, those where that person answered the customer within the
@@ -6967,9 +6969,10 @@ days before the migration are inferred from what people did in the inbox (`trace
 opened there, a draft saved, sent or discarded, a sidebar message, a post as the app), which
 misses days and leans to the days they posted; the view says from when sign-ins are recorded.
 
-A **case** is an inbox entry of a customer's channel whose root is in the period, from its
-customer's first message. It is **worked with opspile** when the first person from Adobe to reply
-used opspile that day, or the agent posted the reply. The case is followed from that reply, for up
+A **case** is an inbox entry of a customer's channel (not a vendor's, as the posts that reach
+customers are not: `CUSTOMERS`) whose root is in the period, from its customer's first message. It
+is **worked with opspile** when the first person from Adobe to reply used opspile that day, or the
+agent posted the reply. The case is followed from that reply, for up
 to 30 days: what decides its group is known by then, so a case that lasts longer has no more
 chances to get into a group. Its resolution is the first resolved judgement after the reply, and
 its urgency at a time the latest judgement then (the agent's where it is later than Clef's).
@@ -6993,6 +6996,23 @@ arm did; `response` there is the pace of the case's first reply), and each agent
 the first reply against the cases whose agent used others then (`response`: from an hour after the
 customer wrote). The tools are not assigned at random: theirs is an association, not a cause.
 `reach` is a person's, which arms and tools are not.
+
+**Impact as an experiment's metrics** (migration 20261218200800). The same cases, counted per arm of every
+experiment with its window in the period (src/experiments.js's and the admin team's model
+comparisons, a pinned one's arm the thread's pin), are facts of the metrics' catalog
+(`impact_*` in `src/experimentmetrics.js` FACTS; `experimentImpact`, read with the outcomes by
+`src/cogs/report.js` `periodExperiments`, each arm's `outcomes.impact`), so a new experiment's plan
+can name them: *resolution pace* (cases resolved after Adobe's first reply per case-day open after
+it), *resolved within a week of the reply*, *de-escalation pace* (escalated cases calmed or
+resolved per case-day escalated), *first reply pace* (cases given a first reply per case-day
+waiting for it), and *worked with opspile* (leading: the share of answered cases whose first
+replier used opspile that day, or whose reply was the agent's). A pace is a count over the
+case-days at risk, every case followed for up to 30 days resolved or not: a Poisson rate, its
+log's variance one over its events, and its change between two arms the ratio of their paces (the
+exponential model's hazard ratio; the view's own comparison, the log-rank estimate, assumes less).
+They wait 30 days past the window to be final (`horizon`), a week's share 7. A failure to read them
+leaves them out, as the outcomes are. *Customers reached* is a person's, which no arm is, and is
+not one of them.
 
 What is kept for it (migration 0172), every table append-only and idempotent (INSERT OR IGNORE on
 its key, nothing read before it is written), so a redelivered job, a retry or two tabs write a row

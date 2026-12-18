@@ -20,8 +20,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { hazardRatio, kaplanMeier } from '../src/survival.js';
 import {
-  caseSubjects, followCases, impactReport, periodOf, ratioOf,
+  armImpact, caseSubjects, experimentImpact, followCases, impactReport, periodOf, ratioOf,
 } from '../src/impact.js';
+import { withImpact } from '../src/cogs/report.js';
+import { armFacts, checkMetric, metricValue } from '../src/experimentmetrics.js';
 import { d1 } from './d1.js';
 
 const H = 3600000;
@@ -231,5 +233,75 @@ describe('the Impact view\'s numbers', () => {
     const statement = { all: refused, first: refused, run: refused };
     const e = { DB: { prepare: () => ({ ...statement, bind: () => statement }) } };
     await assert.rejects(impactReport(e, new URL('https://x/api/admin/cogs/impact'), { now: Date.now() }), /overloaded/);
+  });
+});
+
+describe('the impact as an experiment\'s metrics', () => {
+  it('counts an arm\'s cases: answered, worked with opspile, paces over their case-days', () => {
+    const { cases, start } = oneCase({ resolvedAt: 26, urgency: [[0, 2.6], [8, 1]] });
+    const counted = armImpact(cases, () => true, () => true, start + 20 * DAY);
+    assert.deepEqual(counted, {
+      answered: 1,
+      worked: 1,
+      followed: 1,
+      resolved: 1,
+      followed_days: 1,
+      week_cases: 1,
+      resolved_week: 1,
+      escalated: 1,
+      calmed: 1,
+      escalated_days: 0.25,
+      waiting: 1,
+      replied: 1,
+      waiting_days: 2 / 24,
+    });
+    assert.equal(armImpact(cases, () => false, () => true, start + 20 * DAY).answered, 0);
+  });
+
+  it('is read as the facts a metric is a ratio of, its pace as uncertain as its events', () => {
+    const outcomes = withImpact({ prompt: { full: { answered: 3 } } }, {
+      prompt: { full: { resolved: 4, followed_days: 8 } },
+      'astra-63': { control: { resolved: 1, followed_days: 2 } },
+    });
+    assert.equal(outcomes.prompt.full.answered, 3);
+    assert.deepEqual(Object.keys(outcomes['astra-63'].control), ['impact']);
+    const facts = armFacts({ outcomes: outcomes.prompt.full });
+    assert.equal(facts.impact_resolved, 4);
+    const pace = { num: 'impact_resolved', den: 'impact_followed_days', type: 'ratio' };
+    assert.deepEqual(metricValue(pace, facts), { value: 0.5, v: 0.25 });
+    assert.equal(checkMetric({ id: 'resolution_pace', label: 'Pace', ...pace }).error, undefined);
+  });
+
+  it('gives each arm of an experiment its own cases, a vendor\'s none', async () => {
+    const now = Date.parse('2026-12-18T10:00:00Z');
+    const DB = d1({
+      people: [{
+        id: 1, email: 'ada@staff.example', name: 'Ada', staff: 1,
+      }],
+    });
+    const run = (sql, ...a) => DB.sqlite.prepare(sql).run(...a);
+    run('INSERT INTO orgs (slug, name, type, updated_at) VALUES (\'initech\', \'Initech\', \'vendor\', \'2026-12-01\')');
+    const x = {
+      id: 'trial', from: '2026-12-01T00:00:00Z', until: '2026-12-15T00:00:00Z', arms: [{ id: 'a' }, { id: 'b' }], pinned: true,
+    };
+    ['acme', 'acme', 'initech'].forEach((org, i) => {
+      const key = `slack:E1:C${i}:${i}.1`;
+      const at = (h) => new Date(Date.parse('2026-12-05T09:00:00Z') + h * H).toISOString();
+      run(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind, path,
+          root_at, last_at, any_at, updated_at) VALUES (?, 'slack', 'E1', ?, ?, ?, 'edge', 'channel',
+          'p/', ?, ?, ?, ?)`, key, `C${i}`, `${i}.1`, org, at(0), at(1), at(1), at(1));
+      run(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, staff, person, counted)
+        VALUES ('slack', 'E1', ?, ?, ?, ?, 0, NULL, 1)`, `C${i}`, `${i}.1`, key, at(0));
+      run(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, staff, person, counted)
+        VALUES ('slack', 'E1', ?, ?, ?, ?, 1, 1, 1)`, `C${i}`, `${i}.2`, key, at(1));
+      run('INSERT INTO agent_arms (name, experiment, arm, at) VALUES (?, \'trial\', ?, ?)', key, i === 1 ? 'b' : 'a', at(0));
+    });
+    const impact = await experimentImpact({ DB }, { from: '2026-12-01', to: '2026-12-18' }, () => true, now, [x]);
+    assert.equal(impact.trial.a.answered, 1, 'the vendor\'s case is not a customer\'s');
+    assert.equal(impact.trial.b.answered, 1);
+    assert.equal(impact.trial.a.worked, 0);
+    // And not in the Impact view's cases either, as its posts are not.
+    const r = await impactReport({ DB }, new URL('https://x/?from=2026-12-01&to=2026-12-18'), { now });
+    assert.equal(r.usage.cases, 2);
   });
 });
