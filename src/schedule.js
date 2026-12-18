@@ -81,7 +81,7 @@ export const SCHEDULE = [
   // Slot 2 (:10, :30, :50).
   ...entries({ every: 20, slot: 2 }, [
     'experimentStates', 'bots', 'channels', 'topicBackfill', 'kbTopics', 'kbReviews', 'kbConfirm',
-    'backfills', 'feedback',
+    'backfills', 'feedback', 'kbDecisions',
   ], ['followModel', 'labels', 'trends', 'followCounts']),
   // Slot 3 (:15, :35, :55).
   ...entries({ every: 20, slot: 3 }, [

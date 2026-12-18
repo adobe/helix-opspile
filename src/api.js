@@ -114,6 +114,7 @@ import {
   changeArea, mergeArea, moveArea, proposedPage, rebuildPage, rebuildTopics, topicsPage,
   transferArea, trendsApi,
 } from './topicsapi.js';
+import { decideProposal } from './topicdecisions.js';
 import { techInfo } from './techinfo.js';
 import { teamDirectory, teamProfile } from './teamprofile.js';
 import { teamVendors } from './vendors.js';
@@ -1605,6 +1606,16 @@ async function route(request, env, url, {
       return json({ error: 'the topic map is for Adobe\'s people' }, 403);
     }
     return request.method === 'GET' ? proposedPage(env, me) : json({ error: 'GET' }, 405);
+  }
+  // A catalog proposal's prepared change applied or dismissed by a person (src/topicdecisions.js),
+  // for who may write that catalog's knowledge base.
+  if (url.pathname === '/api/topics/decisions') {
+    if (!internal(env, me)) {
+      return json({ error: 'the topic map is for Adobe\'s people' }, 403);
+    }
+    return request.method === 'POST'
+      ? decideProposal(env, me, await request.json().catch(() => ({})))
+      : json({ error: 'POST' }, 405);
   }
   // What a Rebuild does now, and the last reconcile (src/topicrebuild.js): what the page follows
   // while one is under way, without the whole map.

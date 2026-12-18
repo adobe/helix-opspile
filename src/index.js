@@ -76,6 +76,7 @@ import { sweepTopicMap } from './topicmap.js';
 import { proposeTopics } from './topicdrafts.js';
 import { decideTeams } from './topicteams.js';
 import { runReviews } from './topicreviews.js';
+import { runDecisions } from './topicdecisions.js';
 import { consumeTopics, endStaleRebuilds, reconcileThenSplit } from './topicrebuild.js';
 import { sweepSearchNames } from './searchnames.js';
 import { sweepPasts } from './experimentpast.js';
@@ -194,6 +195,11 @@ function cronJobs(controller, env) {
     kbReviews: () => runReviews(env, now)
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'reviews', ...r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'reviews', error: e.message }))),
+    // The Topics page's proposals, each prepared by its knowledge base's agent for a person to
+    // apply or dismiss (src/topicdecisions.js).
+    kbDecisions: () => runDecisions(env, now)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'decisions', ...r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', kb: 'decisions', error: e.message }))),
     // Which team's knowledge base Clef puts the topics in (src/topicteams.js).
     kbTopicTeams: () => decideTeams(env, { now: new Date(now) })
       .then((r) => console.log(JSON.stringify({ route: 'cron', kb: 'topicTeams', ...r })))

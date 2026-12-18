@@ -2084,6 +2084,37 @@ and the insert as two statements (two reviews of one write), the sweep not askin
 row again, the draft checked on the agent's read and written unconditionally (the confirmation
 between them written over), and no draft check at all (a confirmed topic written)).
 
+**Topic decisions.** a proposal of the Topics page → due → started → taken → done (prepared),
+unanswered or timeout (failures, asked again) → applied or dismissed by a person
+(`topic_decisions`, src/topicdecisions.js; the session in the team's knowledge-base agent,
+src/agent/topicdecision.js, pi-durable-extras' `dreams` under the name `opspile.topic-decision`).
+The proposals are the catalog's (`topic_candidates` of kind `product` and `feature`, of the newest
+map that proposed any) and the balance engine's (`topic_balance`, `proposed`), each with a subject
+that lasts from map to map (`tech:<id>`, the balance key), a basis (what the agent read that a
+person may change: the catalog entry's description and the ids under its Product; a balance
+proposal's paths and how many parts) and its threads; a row is a proposal's while the kind,
+subject and basis are the same and, for the catalog's, the threads at MATCH, so a proposal that
+changed has no prepared change and is due again. Due: a team whose agent is asked, no open row of
+its subject, none of its own done or decided, and its last failure RETRY_MS ago. Every cron run
+sweeps first (an unsubmitted row asked again, a settled session without an answer ended
+`unanswered`, a row open MAX_DECISION_MS ended `timeout`), then starts DECISIONS_PER_RUN at most:
+the row inserted in one statement with the check that its subject has no open row and no row newer
+than the one the run read (and a unique index of the open rows by subject), so two runs at once ask
+once and neither asks again what the other just did. The agent's answer is prepare_decision's one
+statement: the summary and change stored and the row ended only while it is open, so a late answer
+after a timeout is refused, and a failure is never stored as a change. The session writes no
+knowledge base: its pin refuses every tool but those that read and its own two. A person applies or
+dismisses it on the page (`POST /api/topics/decisions`): refused unless the change they saw (`at`)
+is still the proposal's prepared one, then under a claim (`deciding`) taken in one statement only
+while nobody decided or holds it and no newer map proposes the catalog's changes; an apply is one
+write of the catalog's knowledge base, create-only and from the blobs it read, the claim let go
+where nothing landed. Model: [TopicDecision.tla](models/TopicDecision.tla) (two cron runs, the
+agent failing or slow, a timeout and a late answer, the proposal changing or dropped by the next
+map, two people deciding; `Broken` configurations: the check and the insert as two statements
+(two prepared changes of one proposal), the answer written over a timeout (two), a failure taken
+for an answer (never asked again), a decision without the freshness checks (a change of a
+proposal gone by applied), and no claim (decided twice)).
+
 **Topic splits.** a path too big → split → its parts candidates, waiting (a split of it open),
 later (other paths' first), no (dismissed) or once → written as drafts under it, as any candidate
 (src/topicsplit.js, then "Topic drafts"). After the reconcile, in a queue job of its own ("Topic
