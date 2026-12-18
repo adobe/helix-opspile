@@ -83,11 +83,12 @@ globalThis.SideNav = (() => {
 
   /**
    * The SegmentedControl that picks which list sidebar `key` shows: `list` of `{ id, label,
-   * count }`, each a segment ("Areas · 18"), the one shown pressed.
+   * count }`, each a segment ("Areas · 18"), the one shown pressed; `label` names the group and
+   * `cls` is a class of its own (a page's panel keeps its tab so too, the Topics page's).
    */
-  function lenses(key, list) {
+  function lenses(key, list, { label = 'List', cls = '' } = {}) {
     const on = lensOf(key, list.map((l) => l.id));
-    return `<div class="seg navlens" role="group" aria-label="List">${list.map((l) => `<button type="button" data-nav-lens="${esc(key)}" data-id="${esc(l.id)}" aria-pressed="${l.id === on}">${esc(l.label)}${l.count !== undefined ? ` <span class="n">· ${esc(l.count)}</span>` : ''}</button>`).join('')}</div>`;
+    return `<div class="seg navlens${cls ? ` ${esc(cls)}` : ''}" role="group" aria-label="${esc(label)}">${list.map((l) => `<button type="button" data-nav-lens="${esc(key)}" data-id="${esc(l.id)}" aria-pressed="${l.id === on}">${esc(l.label)}${l.count !== undefined ? ` <span class="n">· ${esc(l.count)}</span>` : ''}</button>`).join('')}</div>`;
   }
 
   /**

@@ -169,7 +169,7 @@ import {
   AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
   menuCases, OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND,
   TOPIC_REVIEWS, TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT, TOPIC_TEAMS,
-  TOPIC_HALF_MOVE,
+  TOPIC_HALF_MOVE, TOPIC_PREPARED,
   TRANSLATIONS, terminalStep,
 } from './dev-ui-fixtures.mjs';
 import {
@@ -2398,6 +2398,27 @@ async function suggestNow(q) {
   return out;
 }
 
+/**
+ * The agent's prepared changes of the preview's catalog proposals (TOPIC_PREPARED), by their key
+ * (src/topicpage.js `decisionKey`: `<kind>:<map>:<cluster>`, the cluster 910 + its index, as
+ * dev-ui-topics.mjs writes them).
+ */
+async function previewPrepared(env) {
+  const out = new Map();
+  for (const [i, prepared] of TOPIC_PREPARED) {
+    // eslint-disable-next-line no-await-in-loop
+    const c = await env.DB.prepare(`SELECT kind, map, cluster FROM topic_candidates
+      WHERE kind IN ('feature', 'product') AND state = 'proposed' AND cluster = ?
+      ORDER BY map DESC LIMIT 1`).bind(910 + i).first();
+    if (c) {
+      out.set(`${c.kind}:${c.map}:${c.cluster}`, prepared);
+    }
+  }
+  return out;
+}
+/** The prepared changes applied or dismissed in the preview, by key. */
+const decidedKeys = new Set();
+
 async function readJson(req) {
   const chunks = [];
   for await (const chunk of req) {
@@ -2995,8 +3016,22 @@ async function api(req, res, url) {
   // the Areas list's Move to <team> (src/topicteams.js),
   // written to the fake knowledge bases and compiled, as src/topicsapi.js does in the real ones.
   if (url.pathname === '/api/topics/proposed') {
-    const r = await proposedPage(adminApi.env, topicsViewer());
-    return json(res, await r.json(), r.status);
+    const prepared = await previewPrepared(adminApi.env);
+    const r = await proposedPage(adminApi.env, topicsViewer(), { prepared });
+    const body = await r.json();
+    // A prepared change applied or dismissed in the preview is no proposal any more.
+    const features = (body.features || []).filter((f) => !decidedKeys.has(f.key));
+    return json(res, { ...body, features }, r.status);
+  }
+  // A prepared change applied or dismissed (the prepared-decisions PR's endpoint), in the preview
+  // only noted: the catalog is not written.
+  if (url.pathname === '/api/topics/decisions' && req.method === 'POST') {
+    const { key, action } = await readJson(req);
+    if (MEMBER) {
+      return json(res, { error: 'who may write the team\'s knowledge base applies its agent\'s change' }, 403);
+    }
+    decidedKeys.add(key);
+    return json(res, { ok: true, key, decision: action === 'apply' ? 'applied' : 'dismissed' });
   }
   if (['/api/areas/move', '/api/areas/merge', '/api/areas/transfer'].includes(url.pathname)) {
     if (MEMBER) {

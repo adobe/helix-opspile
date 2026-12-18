@@ -160,7 +160,9 @@ describe('New and proposed (ui/topicnew.js)', () => {
     agentFor: () => ({ repo: 'kb-team-edge', name: 'Edge', write: true }),
     ...more,
   });
+  const READY = { state: 'ready', waiting: null, prepared: null };
   const DRAFT = {
+    decision: READY,
     id: 'cdn/loops',
     team: 'edge',
     teams: ['edge'],
@@ -255,7 +257,7 @@ describe('New and proposed (ui/topicnew.js)', () => {
       splits: [],
       features: [],
       merges: [{
-        from: 'cdn/edge', into: 'cdn/purges', by: 'shared', score: 0.9, fromTeam: 'admin', intoTeam: 'edge',
+        from: 'cdn/edge', into: 'cdn/purges', by: 'shared', score: 0.9, fromTeam: 'admin', intoTeam: 'edge', decision: READY,
       }],
     };
     const topics = [
@@ -288,11 +290,12 @@ describe('New and proposed (ui/topicnew.js)', () => {
       features: [],
       merges: [],
       merging: [{
-        team: 'admin', id: 'cdn/edge', intoTeam: 'edge', into: 'cdn/purges', name: 'Edge', at: '2026-12-16T10:00:00Z', threads: 12, follows: 2,
+        team: 'admin', id: 'cdn/edge', intoTeam: 'edge', into: 'cdn/purges', name: 'Edge', at: '2026-12-16T10:00:00Z', threads: 12, follows: 2, decision: READY,
       }],
     };
     const html = TopicNew.render(ctx(data, { may: () => true }));
-    assert.match(html, /<h4>Half merged <span class="sub">1<\/span><\/h4>/);
+    assert.match(html, /<p class="detail">Merge half done<\/p>/);
+    assert.match(html, /<p class="change">Finish merging Edge into cdn\/purges<\/p>/);
     assert.match(html, /Half merged 2026-12-16: its file is deleted, and cdn\/purges does not take it in yet\. Its 12 threads and 2 follows wait under cdn\/edge\./);
     assert.match(html, /data-new-merge="cdn\/edge" data-into="cdn\/purges" data-team="admin" data-into-team="edge">Merge again to finish/);
     assert.doesNotMatch(TopicNew.render(ctx(data)), /Merge again/);
@@ -351,8 +354,9 @@ describe('New and proposed (ui/topicnew.js)', () => {
     assert.match(html, /Purges in 2 parts/);
     assert.match(html, /Purge errors/);
     assert.match(html, /checked, to be written/);
-    // The part is under its topic, not among the drafts.
-    assert.match(html, /Drafts <span class="sub">2<\/span>/);
+    // The part is under its topic, not a card of its own: two drafts, beside the split.
+    assert.equal(html.match(/<p class="detail">New topic<\/p>/g).length, 2);
+    assert.match(html, /<p class="change">Split Purges into: Keys, Purge errors<\/p>/);
     assert.match(html, /data-new-merge="cdn\/chains" data-into="cdn\/loops" data-team="edge"/);
     assert.match(html, /A part of Y/);
     assert.match(html, /data-new-ask="feature:1:9"/);
@@ -360,6 +364,136 @@ describe('New and proposed (ui/topicnew.js)', () => {
     assert.match(TopicNew.featureAsk({
       kind: 'feature', name: 'Y', tech: 'x/y', threads: 20, customers: 7, examples: [],
     }), /Name no customer/);
+  });
+
+  it('lists what is ready to decide apart from what gathers data, each saying what it waits for', () => {
+    const wait = (waiting) => ({ state: 'gathering', waiting, prepared: null });
+    const data = {
+      drafts: [DRAFT, {
+        ...DRAFT, id: 'cdn/slow', name: 'Slow', decision: wait('agent is reviewing it'),
+      }],
+      splits: [{
+        path: 'cdn/purges', name: 'Purges', k: 2, why: ['share'], threads: 40, customers: 9, drafts: [], parts: [{ threads: 12, customers: 4, state: 'later' }], decision: wait('waiting for other splits'),
+      }],
+      merges: [],
+      // No decision: the page takes it as gathering, as the contract says.
+      features: [{
+        key: 'feature:1:9', kind: 'feature', tech: 'x/y', name: 'Y', teams: ['edge'], threads: 20, customers: 7, examples: [],
+      }],
+    };
+    assert.equal(TopicNew.readyCount(data), 1);
+    const html = TopicNew.render(ctx(data));
+    const [ready, gathering] = html.split('Upcoming decisions, gathering more data');
+    assert.match(ready, /Ready to decide <span class="sub">1<\/span>/);
+    assert.match(ready, /data-new-confirm="cdn\/loops"/);
+    assert.doesNotMatch(ready, /Slow|Purges|A part of Y/);
+    // One row each, what it waits for a Badge, its detail folded (its actions in it).
+    assert.match(gathering, /<span class="sub">3<\/span>/);
+    assert.deepEqual([...gathering.matchAll(/<span class="chip wait">([^<]*)<\/span>/g)].map((m) => m[1]), [
+      'gathering', 'waiting for other splits', 'agent is reviewing it',
+    ]);
+    assert.match(gathering, /<details data-keep="wait:draft:cdn\/slow">[^]*data-new-confirm="cdn\/slow"/);
+    // A split's reasons by name, never their indexes ("0").
+    assert.match(gathering, /in 2 parts, a big share of its parent; 40 threads/);
+    // Opened, it stays open when the panel is drawn again; and so while its form is open.
+    assert.match(TopicNew.render(ctx(data, { isOpen: (k) => k === 'wait:draft:cdn/slow' })), /<details data-keep="wait:draft:cdn\/slow" open>/);
+    assert.match(TopicNew.render(ctx(data, { act: { id: 'cdn/slow', kind: 'rename' } })), /<details data-keep="wait:draft:cdn\/slow" open>/);
+    // A ready one's examples are folded behind how many there are.
+    assert.match(ready, /<details class="newex" data-keep="ex:draft:cdn\/loops"><summary>1 example thread<\/summary>/);
+  });
+
+  it('says what a prepared change would do, the agent\'s summary, and Apply and Dismiss for who may write', () => {
+    const prepared = {
+      at: '2026-12-18T09:00:00Z', by: 'agent:edge', summary: 'Its threads are one setup step: a Feature of Y.', change: { kind: 'feature', name: 'Y setup', of: 'Y' }, commit: null,
+    };
+    const data = {
+      drafts: [],
+      splits: [],
+      merges: [],
+      features: [{
+        key: 'feature:1:9',
+        kind: 'feature',
+        tech: 'x/y',
+        name: 'Y',
+        teams: ['edge'],
+        threads: 20,
+        customers: 7,
+        examples: [{
+          key: 'k1', title: 'A setup question', org: 'acme', at: '2026-12-01',
+        }],
+        decision: { state: 'ready', waiting: null, prepared },
+      }],
+    };
+    const html = TopicNew.render(ctx(data, { mayWrite: (t) => t === 'edge' }));
+    assert.match(html, /<p class="change">Make Y setup a Feature of Y<\/p>/);
+    assert.match(html, /<p class="summary">Its threads are one setup step: a Feature of Y\.<\/p>/);
+    assert.match(html, /Prepared by edge&#39;s agent on 2026-12-18/);
+    assert.match(html, /data-new-decide="apply" data-key="feature:1:9" data-at="2026-12-18T09:00:00Z"/);
+    assert.match(html, /data-new-decide="dismiss" data-key="feature:1:9"/);
+    assert.match(html, /Ask Edge's agent to apply it/);
+    assert.match(html, /<summary>1 example thread<\/summary>/);
+    // Who may not write its team's knowledge base: no Apply, nor to who views as someone.
+    assert.doesNotMatch(TopicNew.render(ctx(data, { mayWrite: () => false })), /data-new-decide/);
+    assert.doesNotMatch(TopicNew.render(ctx(data, { mayWrite: () => true, readonly: true })), /data-new-decide/);
+    // The agent is asked to apply what it prepared, and to name no customer.
+    assert.match(TopicNew.featureAsk(data.features[0]), /change you prepared[^]*Make Y setup a Feature of Y[^]*Name no customer/);
+    // Each kind of change, said legibly; a merge of several, a split's parts, a title first.
+    const nameOf = (id) => ({ 'cdn/a': 'A', 'cdn/b': 'B', 'cdn/c': 'C' }[id] || id);
+    const said = (c) => TopicNew.changeText(c, { nameOf });
+    assert.equal(said({ kind: 'merge', from: ['cdn/a', 'cdn/b'], into: 'cdn/c' }), 'Merge A and B into C');
+    assert.equal(said({ kind: 'merge', from: 'cdn/a', into: 'cdn/c' }), 'Merge A into C');
+    assert.equal(said({ kind: 'split', path: 'cdn/a', parts: ['p1', 'p2'] }), 'Split A into: p1, p2');
+    assert.equal(said({
+      kind: 'split', path: 'cdn', parts: ['p1'], title: 'Split CDN into two areas',
+    }), 'Split CDN into two areas');
+    assert.equal(said({ kind: 'product', name: 'Y', features: ['f1', 'f2'] }), 'Make Y a Product of its own, with the Features f1 and f2');
+    assert.equal(said({ kind: 'keep', reason: 'it is one topic' }), 'Leave it as it is: it is one topic');
+    assert.equal(said({ kind: 'unknown' }), '');
+  });
+
+  it('shows a balance proposal\'s evenness, its Merge of each topic that goes, and its Dismiss', () => {
+    const prepared = {
+      at: '2026-12-18T09:00:00Z', by: 'agent:edge', summary: 'Two small topics beside a third.', change: { kind: 'merge', from: ['cdn/a', 'cdn/b'], into: 'cdn/c' },
+    };
+    const item = {
+      key: 'balance:merge:cdn/a+cdn/b',
+      kind: 'merge',
+      level: 'cdn',
+      path: 'cdn/a',
+      name: 'A',
+      from: ['cdn/a', 'cdn/b'],
+      into: 'cdn/c',
+      threads: 6,
+      customers: 3,
+      before: {
+        n: 5, cv: 0.912, gini: 0.44, cost: 3.1,
+      },
+      after: {
+        n: 3, cv: 0.41, gini: 0.2, cost: 1.2,
+      },
+      state: 'proposed',
+      decision: { state: 'ready', waiting: null, prepared },
+    };
+    const topics = ['cdn/a', 'cdn/b', 'cdn/c'].map((id) => ({
+      id, name: id, status: 'confirmed', team: 'edge', teams: ['edge'],
+    }));
+    const data = {
+      drafts: [], splits: [], merges: [], features: [], balance: [item],
+    };
+    const html = TopicNew.render(ctx(data, { topics, mayChange: true }));
+    assert.match(html, /<p class="detail">Balance<\/p>/);
+    assert.match(html, /<p class="change">Merge cdn\/a and cdn\/b into cdn\/c<\/p>/);
+    assert.match(html, /Under CDN: 5 topics → 3, their spread 0\.91 → 0\.41, Gini 0\.44 → 0\.2/);
+    assert.match(html, /data-new-merge="cdn\/a" data-into="cdn\/c" data-team="edge"/);
+    assert.match(html, /data-new-merge="cdn\/b" data-into="cdn\/c" data-team="edge"/);
+    assert.match(html, /data-new-balance-dismiss="balance:merge:cdn\/a\+cdn\/b"/);
+    assert.doesNotMatch(TopicNew.render(ctx(data, { topics, mayChange: false })), /data-new-balance-dismiss/);
+    // Gathering (of one map): no Merge yet, its detail folded; dismissed ones are not listed.
+    const once = { ...item, state: 'once', decision: { state: 'gathering', waiting: 'needs one more map', prepared: null } };
+    const later = TopicNew.render(ctx({ ...data, balance: [once, { ...item, key: 'balance:x', state: 'no' }] }, { topics, mayChange: true }));
+    assert.match(later, /<span class="chip wait">needs one more map<\/span>/);
+    assert.doesNotMatch(later, /data-new-merge/);
+    assert.doesNotMatch(later, /balance:x/);
   });
 
   it('says how much of its area a draft under an area, or an area\'s split, would add to', () => {

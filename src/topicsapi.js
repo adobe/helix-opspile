@@ -63,7 +63,7 @@ import { preparedDecisions } from './topicdecisions.js';
 import { dismissBalance } from './topicbalance.js';
 import { KB_IO } from './topicconfirm.js';
 import {
-  clusterPaths, proposedTopics, taxonomyEvents, topicTree, treeRows,
+  clusterPaths, decisionOf, proposedTopics, taxonomyEvents, topicTree, treeRows,
 } from './topicpage.js';
 import { iconMaps } from './techicon.js';
 import { ADOBE } from './catalog.js';
@@ -266,13 +266,14 @@ export async function topicsPage(env, me, follows) {
 /**
  * GET /api/topics/proposed: the page's New and proposed, as `me` may see it (src/topicpage.js),
  * with the changes the agent prepared (`prepared`, src/topicdecisions.js), and the merges across
- * knowledge bases half done (`merging`, `openMerges`).
+ * knowledge bases half done (`merging`, `openMerges`), each with its `decision` (src/topicpage.js
+ * `decisionOf`). `opts.prepared` stands in for the prepared changes (the UI preview's).
  */
-export async function proposedPage(env, me) {
+export async function proposedPage(env, me, opts = {}) {
   // What the agent prepared for each proposal (src/topicdecisions.js), by its key, which
   // `decisionOf` takes; and those a person applied or dismissed, listed no more.
-  const { prepared, decided } = await preparedDecisions(env)
-    .catch(() => ({ prepared: new Map(), decided: new Set() }));
+  const { prepared, decided } = opts.prepared ? { prepared: opts.prepared, decided: new Set() }
+    : await preparedDecisions(env).catch(() => ({ prepared: new Map(), decided: new Set() }));
   const [proposed, teams, merging] = await Promise.all([
     proposedTopics(env, me, { prepared }), areaTeams(env, me), openMerges(env),
   ]);
@@ -280,7 +281,7 @@ export async function proposedPage(env, me) {
     ...proposed,
     ...(proposed.features
       ? { features: proposed.features.filter((f) => !decided.has(f.key)) } : {}),
-    merging,
+    merging: merging.map((m) => ({ ...m, decision: decisionOf('half', m) })),
     may: { areas: teams },
   });
 }

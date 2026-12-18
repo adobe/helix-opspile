@@ -682,7 +682,7 @@ export function seedTopicTree(DB, { answers = [], page = {}, now = Date.now() } 
         split.path,
         keysOf(split.path).length,
         9,
-        JSON.stringify({ threads: true, covered: true }),
+        JSON.stringify(['threads', 'covered']),
         split.at,
       );
     const keys = keysOf(split.path).filter((k) => !keysOf(split.part).includes(k));

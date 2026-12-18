@@ -703,6 +703,27 @@ export const TOPIC_PAGE = {
 };
 
 /**
+ * The agent's prepared changes in the preview (src/topicpage.js `decisionOf`'s `prepared`, which
+ * the prepared-decisions cron fills in production), by the index of TOPIC_PAGE.features: the part
+ * of Managed CDN, prepared as a Feature of its own, so the Review tab shows a ready catalog
+ * decision with its summary, Apply and Dismiss; the cluster about Adaptive forms has none, so it
+ * gathers data ("agent is preparing it"). Beside them in Review: the drafts and merges, ready
+ * without a prepared change, and gathering, the purge topic's split (a part still to be written)
+ * and Origin timeouts (its agent's review under way).
+ */
+export const TOPIC_PREPARED = [
+  [0, {
+    at: '2026-12-17T08:00:00.000Z',
+    by: 'agent:platform',
+    summary: 'These threads are all about setting up a customer\'s own CDN in front of the managed one. They read as one setup step of the product, not a product of their own: a Feature beside it.',
+    change: {
+      kind: 'feature', name: 'Bring-your-own CDN setup', of: 'Adobe Managed CDN', description: 'putting a customer\'s own CDN in front of the managed one',
+    },
+    commit: null,
+  }],
+];
+
+/**
  * The Topics page's Rebuild in the preview (src/topicrebuild.js), by `--rebuild=<case>` of
  * scripts/dev-ui.mjs, of the made-up map: `propose` (its topics were proposed two days ago: a
  * Rebuild proposes them again, and does in the preview, a few seconds a step), `map-only` (three

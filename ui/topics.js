@@ -36,8 +36,7 @@
  * page (ui/kbchat.js, as on Teams' and Customers' pages): a product's is a team's whose catalog has
  * it. Holding a group pops it into its children; holding its
  * shell or a child folds it back. A double-click shows only a bubble's threads (`only`), and on
- * nothing all of them again. Without a pick the panel has the products missing from the tech
- * stack and the areas. The
+ * nothing all of them again. Without a pick the panel has its three tabs (below). The
  * filters (a team, the kinds shown, the threads a bubble needs), the groups opened, `only` and
  * the pick are the page's address; the header brings it back as it was left. A link that picks a
  * node (a team's overview links its people's areas and products here, ui/team.js) opens its group
@@ -60,9 +59,10 @@
  * and part of the teams' files, by path, placed and named from the files, its threads Clef's
  * answers; the map's clusters, which find the drafts, are a toggle away (Clusters,
  * `view=clusters`), and an address of one from before (`topic:<n>`) is read as the file it
- * matched (`legacyLinks`). Without a pick the panel starts with New and proposed (ui/topicnew.js,
- * GET /api/topics/proposed): the drafts, splits, merges and the catalog's proposals, and what may
- * be done with them.
+ * matched (`legacyLinks`). Without a pick the panel has three tabs (`overview`): Overview (the
+ * rising links, where topics are missing, the products no tech stack names), Review
+ * (ui/topicnew.js, GET /api/topics/proposed: the decisions ready, and those still gathering data)
+ * and Manage (the areas and their topics, to follow, change and add).
  *
  * The graph's data is ui/topicgraph.js (its global `TopicGraph`), its places ui/topicspace.js
  * (`TopicSpace`), its drawing ui/topicview.js (`TopicView`); the sidebar's two lists are
@@ -95,6 +95,8 @@ const LISTS = [
   { id: 'peaked', label: 'Peaked', title: 'Peaked more than four weeks ago, far below the peak now' },
 ];
 const THREADS_SHOWN = 30;
+// S2's More icon (an ActionMenu's trigger), as ui/topicnew.js and ui/tour.js draw it.
+const MORE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>';
 
 const state = {
   me: null,
@@ -145,6 +147,9 @@ const state = {
   newBusy: null,
   // What an address from before was read as, said once in the panel.
   legacy: null,
+  // The folds of the panel opened (`details[data-keep]`: a decision's detail, its examples, the
+  // rest of the areas missing topics), kept open as the panel is drawn again.
+  folds: new Set(),
   // The week of the chart whose threads the panel lists, and the terms they are for.
   week: null,
   find: '',
@@ -592,20 +597,62 @@ function renderNav() {
   renderNav.shown = true;
 }
 
+/** The panel's tabs without a pick, the one picked last kept in the browser (ui/sidenav.js). */
+const TABS = ['overview', 'review', 'manage'];
+const panelTab = () => SideNav.lensOf('topicpanel', TABS);
+
+/**
+ * The panel without a pick: a SegmentedControl of three tabs (Overview | Review · N | Manage,
+ * N the decisions ready, src/topicpage.js `decisionOf`), kept per browser as the sidebar keeps
+ * its list; a pick on the map or in the sidebar shows its details instead, as ever.
+ * - **Overview**: the rising links, where topics are missing, the products no tech stack names;
+ * - **Review** (ui/topicnew.js): the decisions ready, and those still gathering data;
+ * - **Manage**: the areas and their topics, to follow, change and add.
+ */
 function overview() {
-  const g = state.graph;
-  const m = map();
-  const { threads } = g;
-  const topics = [...g.all.values()].filter((n) => n.type === 'topic');
-  const none = threads.length - tagged(threads);
-  const kind = g.tree ? 'topic' : 'cluster';
-  return `<h2>${plural(topics.length, kind)} <span class="sub">${plural(threads.length, 'thread')}</span></h2>
-    <p class="hint">${g.tree ? 'The topics of the teams\' files, by Clef\'s answers, ' : 'The clusters the topic map found this week, which propose topics, '}of threads with ${m.min_messages} or more messages. ${none} (${pct(none, threads.length)}) have no tag.</p>
-    ${legacyNote()}
-    ${TopicNew.render(newCtx())}
-    ${gaps()}
-    ${TrendView.risingSection(trendCtx())}
-    ${areasSection()}`;
+  const tab = panelTab();
+  const n = state.proposed && !state.proposed.error ? TopicNew.readyCount(state.proposed) : undefined;
+  const tabs = SideNav.lenses('topicpanel', [
+    { id: 'overview', label: 'Overview' },
+    { id: 'review', label: 'Review', count: n },
+    { id: 'manage', label: 'Manage' },
+  ], { label: 'Panel', cls: 'paneltabs' });
+  const body = {
+    overview: () => `${TrendView.risingSection(trendCtx())}${missing()}${gaps()}`,
+    review: () => TopicNew.render(newCtx()),
+    manage: () => areasSection(),
+  }[tab]();
+  return `${tabs}${legacyNote()}<div class="panetab" data-tab="${tab}">${body}</div>`;
+}
+
+/** How many of an area's threads no topic covers yet: not asked yet, or all without a topic. */
+const gapOf = (c) => (!c || !c.threads ? 0 : c.topics ? c.threads - c.asked : c.threads);
+/** The areas shown at first in Where topics are missing, the rest behind "+N more". */
+const MISSING_SHOWN = 8;
+
+/**
+ * Where topics are missing (`state.coverage`, src/topiccoverage.js): the areas by their gap, the
+ * threads Clef was not asked about their confirmed topics yet, or all of an area's threads when
+ * it has none; the first MISSING_SHOWN, the rest folded. A row picks its area.
+ */
+function missing() {
+  const names = new Map(areaList().map((a) => [a.id, a.name]));
+  const list = Object.entries(state.coverage || {}).filter(([id, c]) => names.has(id) && gapOf(c) > 0)
+    .map(([id, c]) => ({ id, c, gap: gapOf(c) }))
+    .sort((a, b) => b.gap - a.gap || names.get(a.id).localeCompare(names.get(b.id)));
+  if (!state.coverage) return '';
+  const head = '<h3 title="Of each area\'s threads of the last 26 weeks: those Clef has not been asked about its confirmed topics yet, or all of them where it has no topic">Where topics are missing</h3>';
+  if (!list.length) return `<section class="missing">${head}<p class="hint">Every area's threads are asked about its topics.</p></section>`;
+  const max = list[0].gap;
+  const row = ({ id, c, gap }) => `<li><button class="pickr" data-sel="tag:${esc(id)}" data-type="tag" title="${esc(TopicNew.coverageTitle(c))}">
+      <span class="dot" data-type="tag"></span><span class="nm">${esc(names.get(id))}<span class="sub">${c.topics
+  ? `${esc(plural(gap, 'thread'))} not yet asked${c.asked ? ` · ${pct(c.covered, c.asked)} covered` : ''}`
+  : `${esc(plural(c.threads, 'thread'))} · no topics yet`}</span></span>
+      <span class="meter"><span class="fill${c.topics ? '' : ' none'}" data-w="${Math.round((100 * gap) / max)}"></span></span>
+      <span class="n">${gap}</span></button></li>`;
+  const rest = list.slice(MISSING_SHOWN);
+  return `<section class="missing">${head}<ul class="rel">${list.slice(0, MISSING_SHOWN).map(row).join('')}</ul>
+    ${rest.length ? `<details class="gaps" data-keep="missing"${state.folds.has('missing') ? ' open' : ''}><summary>+${rest.length} more</summary><ul class="rel">${rest.map(row).join('')}</ul></details>` : ''}</section>`;
 }
 
 /** What an address from before was read as (`legacyLinks`), until another pick. */
@@ -650,6 +697,19 @@ function newCtx() {
       && (a.team === d.team || mayArea(a.team)) && ['confirmed', 'draft'].includes(a.status || 'confirmed'))
       .sort((a, b) => Number(b.team === d.team) - Number(a.team === d.team)),
     agentFor: (f) => featureAgent(f),
+    // The knowledge bases of a path's files: a balance proposal's agent's.
+    teamsOf: (id) => byId.get(id)?.teams || [],
+    // Who may change any team's areas (a balance proposal's Dismiss), and write a team's
+    // knowledge base (a prepared change's Apply and Dismiss, src/kbaccess.js).
+    mayChange: (state.may.areas || []).length > 0,
+    mayWrite: (team) => {
+      if (!state.bases) loadBases();
+      return Boolean(state.bases?.find((b) => b.kind === 'team' && b.slug === team)?.write);
+    },
+    commitHref: (team, commit) => Address.adminHref({
+      tab: 'teams', sel: team, section: 'history', hash: { commit: String(commit).slice(0, 12) },
+    }),
+    isOpen: (key) => state.folds.has(key),
     // How much of an area its confirmed topics cover now: what a draft under it would add to.
     coverage: (area) => state.coverage?.[area] || null,
   };
@@ -747,6 +807,32 @@ async function newAction(kind, {
   await reloadTopics();
   await loadProposed();
   render();
+}
+
+/**
+ * A change the agent prepared, applied or dismissed (`decide`: POST /api/topics/decisions, a
+ * catalog proposal's, as of the prepared change the page saw, `at`: one prepared again since is
+ * a 409), or a balance proposal dismissed (`balance`: POST /api/topics/balance/dismiss, which
+ * proposes it no more); then Review read again.
+ */
+async function decideProposal(kind, { key, at, action }) {
+  const d = state.proposed || {};
+  const item = [...(d.features || []), ...(d.balance || [])].find((x) => x.key === key);
+  const name = item?.name || 'it';
+  state.newNote = { text: action === 'apply' ? 'Applying…' : 'Dismissing…' };
+  state.newBusy = key;
+  renderPanel();
+  const [ok, out] = kind === 'balance'
+    ? await changeTopic('/api/topics/balance/dismiss', 'POST', { key })
+    : await changeTopic('/api/topics/decisions', 'POST', { key, at, action });
+  state.newBusy = null;
+  const done = action === 'apply' ? `Applied the change to ${name}${out.commit ? ` (commit ${String(out.commit).slice(0, 12)})` : ''}.`
+    : `Dismissed ${name}: it is proposed no more.`;
+  state.newNote = ok ? { text: done } : {
+    err: true,
+    text: out.error || (out.prepared ? 'The agent prepared it again since: read it again.' : 'Could not change it.'),
+  };
+  await loadProposed();
 }
 
 /** The products no tech stack entry names, by their threads: what to add to it. */
@@ -959,27 +1045,30 @@ function pickOf(a) {
   return p && p.team && !(a.teams || [a.team]).includes(p.team) ? p : null;
 }
 
-/** "Clef would put this in <team>", beside a topic of another team's knowledge base. */
-function pickBy(a) {
-  const p = pickOf(a);
-  if (!p) return '';
+/** Why Clef would put topic `a` in another team's knowledge base (`pickOf`), said in full. */
+function pickWhy(p) {
   const n = (x) => (typeof x === 'number' ? x.toFixed(2) : '?');
   const why = p.by === 'clef'
     ? `Clef answered ${n(p.p)} that it is the work of ${teamLabel(p.team)}${p.runner ? `, ${n(p.runner_p)} of ${teamLabel(p.runner)}` : ''}`
     : `Most of its threads are filed under ${teamLabel(p.team)}, and Clef was sure of no other`;
-  return ` <span class="sub" title="${esc(`${why}. Decided ${String(p.at || '').slice(0, 10)}; nothing moves by itself.`)}">· Clef would put this in ${esc(teamLabel(p.team))}</span>`;
+  return `Clef would put this in ${teamLabel(p.team)}: ${why}. Decided ${String(p.at || '').slice(0, 10)}; nothing moves by itself.`;
 }
 
 /**
- * Move to <team>, for who may change the topics of both teams (src/topicsapi.js transferArea):
- * a first click asks (Move for good), a second moves its file (`state.transferAsk`).
+ * Move to <team>, for who may change the topics of both teams (src/topicsapi.js transferArea): an
+ * item of the row's More actions menu that asks, and in the row then Move for good, which moves
+ * its file, and Cancel (`state.transferAsk`).
  */
 function moveTo(a) {
   const p = pickOf(a);
-  if (!p || state.me.readonly || !mayArea(a.team) || !mayArea(p.team)) return '';
-  const asking = state.transferAsk === a.id;
-  return `<button data-transfer="${esc(a.team)}|${esc(a.id)}|${esc(p.team)}"${asking ? ' class="danger"' : ''}
-    title="${esc(`Its file goes from ${poss(teamLabel(a.team))} knowledge base to ${poss(teamLabel(p.team))}, at the same path: its follows and Clef's answers stay`)}">${asking ? 'Move for good' : `Move to ${esc(teamLabel(p.team))}`}</button>`;
+  if (!p || state.me.readonly || !mayArea(a.team) || !mayArea(p.team)) return { item: '', ask: '' };
+  const attr = `data-transfer="${esc(a.team)}|${esc(a.id)}|${esc(p.team)}"`;
+  const title = `Its file goes from ${poss(teamLabel(a.team))} knowledge base to ${poss(teamLabel(p.team))}, at the same path: its follows and Clef's answers stay`;
+  return {
+    item: `<button type="button" role="menuitem" ${attr} title="${esc(title)}">Move to ${esc(teamLabel(p.team))}…</button>`,
+    ask: state.transferAsk === a.id ? `<span class="askmove"><button type="button" class="danger" ${attr} data-again title="${esc(title)}">Move for good</button>
+      <button type="button" data-transfer-cancel>Cancel</button></span>` : '',
+  };
 }
 
 /** Moves topic `id` of `team`'s knowledge base to `to`'s (POST /api/areas/transfer). */
@@ -991,6 +1080,8 @@ async function transferArea(team, id, to) {
   const name = state.areas.find((a) => a.id === id)?.name || id;
   state.note = ok ? { text: `Moved ${name} to ${poss(teamLabel(to))} knowledge base.` }
     : { err: true, text: out.error || 'Could not move it.' };
+  // Said in Review too, whose Move again to finish it may have been.
+  state.newNote = state.note;
   if (out.areas) state.areas = out.areas;
   await reloadTopics();
   await loadProposed();
@@ -998,10 +1089,38 @@ async function transferArea(team, id, to) {
 }
 
 /**
- * The areas, and under each the topics the teams' files put under it (src/areas.js): their
- * threads on this map, how much of each area its confirmed topics cover (`state.coverage`), their
- * status, whether the viewer follows them, and changing them. A topic
- * under no team's area is listed at the end, orphaned.
+ * Where a topic came from, a line each, for its row's title in Manage: who confirmed it, the
+ * cluster the inbox found it in, the agent's review, and where Clef would put it.
+ */
+function provenance(a) {
+  const day = (x) => String(x || '').slice(0, 10);
+  const out = [];
+  if ((a.status || 'confirmed') === 'confirmed' && a.confirmed?.by) {
+    out.push(`Confirmed by ${a.confirmed.name || a.confirmed.by} on ${day(a.confirmed.at)}${a.confirmed.via === 'follow' ? ', by following it' : ''}`);
+  }
+  // A topic the cron proposed (src/topicdrafts.js): how many threads and customers its cluster had.
+  if (a.found) {
+    out.push(`Found by the inbox on ${day(a.found.at)}, ${plural(a.found.threads, 'thread')}, ${plural(a.found.customers, 'customer')} (the last map that found it)`);
+  }
+  const r = a.review;
+  if (r?.state === 'open') out.push('The agent is reviewing it');
+  else if (r) {
+    const says = REVIEW_SAYS.find(([k]) => (r.changed || []).includes(k));
+    const note = [r.from ? `Was ${r.from}.` : '', r.note || ''].filter(Boolean).join(' ');
+    out.push(`${says ? says[1] : 'Reviewed by the agent, left as it was'}${r.at ? ` on ${day(r.at)}` : ''}${note ? `: ${note}` : ''}`);
+  }
+  const p = pickOf(a);
+  if (p) out.push(pickWhy(p));
+  return out;
+}
+
+/**
+ * Manage: the areas, and under each the topics the teams' files put under it (src/areas.js),
+ * their threads on this map, how much of each area its confirmed topics cover (`state.coverage`),
+ * their status, and where each came from in its name's title (`provenance`); on each row a
+ * compact Follow, and a More actions menu of what the viewer may do with it: Change, Move to
+ * <team>, and the agent's change in its knowledge base's history. A topic under no team's area
+ * is listed at the end, orphaned. New area or topic under it.
  */
 function areasSection() {
   const g = state.graph;
@@ -1013,34 +1132,47 @@ function areasSection() {
   const note = state.note ? `<p class="hint${state.note.err ? ' err' : ''}">${esc(state.note.text)}</p>` : '';
   const under = (id) => tree.filter((a) => a.parent === id);
   const confirmed = (a) => (a.status || 'confirmed') === 'confirmed';
-  // Who confirmed a topic, where its file says (`confirmed: { by, at, via }`).
-  const confirmedBy = (a) => (confirmed(a) && a.confirmed?.by
-    ? ` <span class="sub" title="${esc(`Confirmed ${String(a.confirmed.at || '').slice(0, 10)}${a.confirmed.via === 'follow' ? ', by following it' : ''}`)}">confirmed by ${esc(a.confirmed.name || a.confirmed.by)}</span>` : '');
-  // A topic the cron proposed (src/topicdrafts.js): how many threads and customers its cluster had.
-  const foundBy = (a) => (a.found
-    ? ` <span class="sub" title="${esc(`Proposed ${String(a.found.at || '').slice(0, 10)} from the topic map; counted by the last map that found it`)}">found by the inbox, ${plural(a.found.threads, 'thread')}, ${plural(a.found.customers, 'customer')}</span>` : '');
-  const flags = (a) => [a.enabled ? '' : 'off', confirmed(a) ? '' : a.status, a.orphaned ? `orphaned: no team has ${a.parent}` : '']
-    .filter(Boolean).map((f) => ` <span class="sub">${esc(f)}</span>`).join('') + confirmedBy(a) + foundBy(a) + reviewBy(a) + pickBy(a);
+  const flags = (a) => [
+    [a.enabled ? '' : 'off', 'Off: Clef does not ask it'],
+    [confirmed(a) ? '' : a.status, `Its status is ${a.status}`],
+    [a.orphaned ? 'orphaned' : '', `No team has ${a.parent}, the area it is under`],
+  ].filter(([f]) => f).map(([f, title]) => ` <span class="chip" title="${esc(title)}">${esc(f)}</span>`).join('');
   const row = (a) => {
     const team = a.teams.find(mayArea);
     const depth = a.depth || 1;
+    const title = [depth === 1 ? a.what : `${a.id}: ${a.what}`, ...provenance(a)].filter(Boolean).join('\n');
     const name = depth === 1
-      ? `<button class="link pickr-a" data-sel="tag:${esc(a.id)}" title="${esc(a.what)}">${esc(a.name)}</button>`
-      : `<span title="${esc(a.id)}: ${esc(a.what)}">${esc(a.name)}</span>`;
+      ? `<button class="link pickr-a" data-sel="tag:${esc(a.id)}" title="${esc(title)}">${esc(a.name)}</button>`
+      : `<span title="${esc(title)}">${esc(a.name)}</span>`;
     const cls = [a.enabled && confirmed(a) ? '' : 'off', depth > 1 ? `nested d${depth}` : ''].filter(Boolean).join(' ');
     // A follow of a draft confirms it; a dismissed or retired topic is in no follow (src/follows.js).
     const draft = a.status === 'draft';
-    const follow = (confirmed(a) || draft) && a.enabled ? followButton({ kind: 'area', target: a.id }, a.name, { confirm: draft }) : '';
-    return `<tr${cls ? ` class="${cls}"` : ''} data-topic="${esc(a.id)}"><td>${name}${flags(a)}</td>
+    const follow = (confirmed(a) || draft) && a.enabled
+      ? Follow.button({ kind: 'area', id: a.id, name: a.name }, { confirm: draft, compact: true }) : '';
+    const move = moveTo(a);
+    const r = a.review;
+    const says = r?.commit && REVIEW_SAYS.find(([k]) => (r.changed || []).includes(k));
+    const items = [
+      team ? `<button type="button" role="menuitem" data-edit-area="${esc(team)}|${esc(a.id)}">Change…</button>` : '',
+      move.item,
+      says ? `<a role="menuitem" href="${esc(Address.adminHref({
+        tab: 'teams', sel: a.team, section: 'history', hash: { commit: r.commit.slice(0, 12) },
+      }))}">See the agent's change</a>` : '',
+    ].filter(Boolean);
+    const menu = `areamenu-${esc(a.id)}`;
+    const more = items.length ? `<button type="button" class="newmore" popovertarget="${menu}" aria-haspopup="menu"
+        aria-label="${esc(`More actions for ${a.name}`)}" title="More actions">${MORE_ICON}</button>
+      <div class="newmenu" id="${menu}" popover role="menu" aria-label="${esc(`More actions for ${a.name}`)}">${items.join('')}</div>` : '';
+    return `<tr${cls ? ` class="${cls}"` : ''} data-topic="${esc(a.id)}"><td>${name}${flags(a)}${move.ask}</td>
       <td class="n">${depth === 1 ? topics(a.id) || '–' : '–'}</td>
       <td class="n"${depth === 1 && count(a.id) ? '' : ' title="No threads on this map"'}>${depth === 1 ? count(a.id) || '–' : '–'}</td>
       <td class="n">${(depth === 1 && TopicNew.coverage(state.coverage?.[a.id])) || '–'}</td>
-      <td class="acts">${follow}${moveTo(a)}${team ? `<button data-edit-area="${esc(team)}|${esc(a.id)}">Change</button>` : ''}</td></tr>${under(a.id).map(row).join('')}`;
+      <td class="acts"><span class="rowacts">${follow}${more}</span></td></tr>${under(a.id).map(row).join('')}`;
   };
   const orphans = tree.filter((a) => a.orphaned);
   return `<h3>Areas <span class="sub">${list.length}</span></h3>
     ${note}${areaForm()}
-    <table class="topics areas"><thead><tr><th>Area</th><th class="n">Topics</th><th class="n">Threads</th><th class="n" title="Of each area's threads of the last 26 weeks that Clef was asked about its confirmed topics, the share it put in one">Covered</th><th></th></tr></thead><tbody>${list.map(row).join('')}${orphans.map(row).join('')}</tbody></table>
+    <table class="topics areas"><thead><tr><th>Area</th><th class="n">Topics</th><th class="n">Threads</th><th class="n" title="Of each area's threads of the last 26 weeks that Clef was asked about its confirmed topics, the share it put in one">Covered</th><th aria-label="Actions"></th></tr></thead><tbody>${list.map(row).join('')}${orphans.map(row).join('')}</tbody></table>
     ${may && !state.editArea ? '<button id="newArea">New area or topic</button>' : ''}`;
 }
 
@@ -1437,7 +1569,7 @@ function renderPanel() {
   const n = state.q.sel && state.graph.all.get(state.q.sel);
   // The same subject made again (a group opened or folded, a list switched) stays where it was
   // scrolled to; another starts at its top.
-  const subject = state.week ? `week:${state.week.week}` : state.q.sel || '';
+  const subject = state.week ? `week:${state.week.week}` : state.q.sel || `tab:${panelTab()}`;
   const same = panel.dataset.subject === subject;
   const top = panel.scrollTop;
   panel.dataset.subject = subject;
@@ -1979,6 +2111,10 @@ function wire() {
         renderPanel();
       }
     }
+    if (ev.target.closest('[data-transfer-cancel]')) {
+      state.transferAsk = null;
+      renderPanel();
+    }
     const edit = ev.target.closest('button[data-edit-area]');
     if (edit) {
       const [team, id] = edit.dataset.editArea.split('|');
@@ -2012,12 +2148,34 @@ function wire() {
     }
     const askingNew = ev.target.closest('button[data-new-ask]');
     if (askingNew) {
-      const f = (state.proposed?.features || []).find((x) => x.key === askingNew.dataset.newAsk);
-      const base = f && featureAgent(f);
+      // A catalog proposal's agent, or a balance proposal's (of the knowledge bases of its path).
+      const key = askingNew.dataset.newAsk;
+      const f = (state.proposed?.features || []).find((x) => x.key === key);
+      const b = !f && (state.proposed?.balance || []).find((x) => x.key === key);
+      const teams = b ? treeList().find((a) => a.id === b.path)?.teams || [] : null;
+      const base = f ? featureAgent(f) : b && featureAgent({ teams, name: b.name || b.path });
       if (base) {
         KbChat.show(base);
-        KbChat.ask(TopicNew.featureAsk(f));
+        const p = b?.decision?.prepared;
+        KbChat.ask(f ? TopicNew.featureAsk(f) : p ? TopicNew.applyAsk(p, `the topics under ${b.level || 'the areas'}`)
+          : `The Topics page proposes evening out the topics under ${b.level || 'the areas'}: ${b.kind === 'merge' ? 'a merge' : 'a split'} of ${b.name || b.path}. Read the topics and their threads, and say whether it should be done. Name no customer in what you write.`);
       }
+    }
+    // A prepared change applied or dismissed, and a balance proposal dismissed.
+    const deciding = ev.target.closest('button[data-new-decide]');
+    if (deciding && !deciding.disabled) {
+      decideProposal('decide', { key: deciding.dataset.key, at: deciding.dataset.at, action: deciding.dataset.newDecide });
+    }
+    const unbalancing = ev.target.closest('button[data-new-balance-dismiss]');
+    if (unbalancing && !unbalancing.disabled) {
+      decideProposal('balance', { key: unbalancing.dataset.newBalanceDismiss, action: 'dismiss' });
+    }
+    // The panel's tabs (Overview | Review | Manage), kept in the browser: the other, from its top.
+    const tab = ev.target.closest('button[data-nav-lens="topicpanel"]');
+    if (tab && tab.getAttribute('aria-pressed') !== 'true') {
+      SideNav.setLens('topicpanel', tab.dataset.id);
+      renderPanel();
+      $('panel')?.querySelector(`[data-nav-lens="topicpanel"][data-id="${CSS.escape(tab.dataset.id)}"]`)?.focus({ preventScroll: true });
     }
     if (ev.target.closest('#newArea')) {
       state.editArea = { new: true };
@@ -2043,6 +2201,12 @@ function wire() {
   // when it opens, the arrow keys, Home and End move it (Escape closes it, as a popover).
   $('body').addEventListener('toggle', (ev) => {
     if (ev.target.matches?.('.newmenu') && ev.newState === 'open') ev.target.querySelector('[role="menuitem"]')?.focus();
+    // A fold of the panel opened or shut stays so as the panel is drawn again.
+    const keep = ev.target.matches?.('details[data-keep]') && ev.target.dataset.keep;
+    if (keep) {
+      if (ev.target.open) state.folds.add(keep);
+      else state.folds.delete(keep);
+    }
   }, true);
   $('body').addEventListener('keydown', (ev) => {
     const menu = ev.target.closest?.('.newmenu');

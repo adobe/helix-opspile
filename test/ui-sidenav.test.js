@@ -101,6 +101,13 @@ describe('the sidebar of Teams, Customers and Topics', () => {
     assert.match(SideNav.lenses('topics', lists), /data-id="products" aria-pressed="true"/);
     // One it no longer has is the first.
     assert.equal(SideNav.lensOf('topics', ['areas']), 'areas');
+    // A panel's tabs, kept so too (the Topics page's), named and classed as its own.
+    const tabs = SideNav.lenses('topicpanel', [{ id: 'overview', label: 'Overview' }, { id: 'review', label: 'Review', count: 2 }], { label: 'Panel', cls: 'paneltabs' });
+    assert.match(tabs, /^<div class="seg navlens paneltabs" role="group" aria-label="Panel">/);
+    assert.match(tabs, /data-id="overview" aria-pressed="true">Overview<\/button>/);
+    SideNav.setLens('topicpanel', 'review');
+    assert.equal(SideNav.lensOf('topicpanel', ['overview', 'review']), 'review');
+    assert.equal(SideNav.lensOf('topics', ['areas', 'products']), 'products');
     // A meter in tenths of the busiest, at least one of any, none of nothing.
     assert.match(SideNav.meter(5, 10), /<span class="w5"><\/span>/);
     assert.match(SideNav.meter(0.01, 10), /class="w1"/);

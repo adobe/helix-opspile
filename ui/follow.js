@@ -29,11 +29,13 @@
  *   `{ ok, status, data }`), how it says what happened (`say(text, undo)`, `undo` a function or
  *   none; a toast of its own without), and whether it changes nothing (viewing as someone).
  * - `set(state)`: what GET /api/follows answers, and what every button and list draws from.
- * - `button({ kind, id, name }, { mute, team, confirm })`: the button's HTML, `''` where there is
- *   nothing to follow (no state yet, read-only, an unassigned customer, a person known by an
- *   account only); `mute: false` leaves out a customer's Mute, `team` is the team whose page it is
- *   on, the only team its chevron has, and `confirm` says it is a draft topic, which a follow
- *   confirms (src/topicconfirm.js): Follow and confirm. Clicks are handled here, for the whole page.
+ * - `button({ kind, id, name }, { mute, team, confirm, compact })`: the button's HTML, `''`
+ *   where there is nothing to follow (no state yet, read-only, an unassigned customer, a person
+ *   known by an account only); `mute: false` leaves out a customer's Mute, `team` is the team
+ *   whose page it is on, the only team its chevron has, `confirm` says it is a draft topic, which
+ *   a follow confirms (src/topicconfirm.js): Follow and confirm, and `compact` is a table row's:
+ *   a star, filled once followed, the rest in its label and title. Clicks are handled here, for
+ *   the whole page.
  * - `on(fn)`: `fn(change)` after each change is done, `{ kind, id, name, team, follow, mute }`,
  *   and `confirmed` where it followed a draft topic (what PUT /api/follows says became of it).
  * - `menu()`: the Following section of your menu (#menu), what you follow and mute, each to
@@ -159,14 +161,22 @@ globalThis.Follow = (() => {
       : `Follow to ${brings(kind, name)}.${also}`;
   }
 
-  /** What the button holds for `{ kind, id, name }`. */
-  function inner(kind, id, name, withMute, team, confirming = false) {
+  // A star, S2's (Star, 20), outlined; filled once followed (ui/spectrum.css `.fo-star`).
+  const STAR = '<svg class="fo-star" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.6l2.3 4.6 5.1.8-3.7 3.6.9 5.1L10 14.3l-4.6 2.4.9-5.1L2.6 8l5.1-.8z"/></svg>';
+
+  /**
+   * What the button holds for `{ kind, id, name }`; `compact`, in a row of a table: a star,
+   * filled once you follow it, what it does in its label and its title.
+   */
+  function inner(kind, id, name, withMute, team, confirming = false, compact = false) {
     const on = follows(kind, id);
     const may = mayFor(kind);
     const n = shownTeams(kind, id, team).length;
     const meBusy = busy.has(`${key(kind, id)}:me`);
-    const main = `<button type="button" class="fo-b" data-fo-act="me" aria-pressed="${on}"
-      title="${esc(followTitle(kind, id, name, team, confirming))}"${meBusy ? ' disabled' : ''}>${on ? 'Following' : `Follow${confirming ? ' and confirm' : ''}`}</button>`;
+    const label = on ? 'Following' : `Follow${confirming ? ' and confirm' : ''}`;
+    const shown = compact ? STAR : label;
+    const main = `<button type="button" class="fo-b" data-fo-act="me" aria-pressed="${on}"${compact ? ` aria-label="${esc(`${label} ${name}`)}"` : ''}
+      title="${esc(followTitle(kind, id, name, team, confirming))}"${meBusy ? ' disabled' : ''}>${shown}</button>`;
     // The chevron: where you may follow for a team, or, on a team's page, where you are on it.
     const split = team ? relevant(kind, team).length > 0 : may.length > 0;
     const more = split ? `<button type="button" class="fo-more" data-fo-act="who" aria-haspopup="menu" aria-expanded="false"
@@ -178,14 +188,16 @@ globalThis.Follow = (() => {
     return `<span class="fo-follow${more ? ' split' : ''}">${main}${more}</span>${muteBtn}`;
   }
 
-  function button({ kind, id, name }, { mute: muting = MUTE_KINDS.includes(kind), team = null, confirm = false } = {}) {
+  function button({ kind, id, name }, {
+    mute: muting = MUTE_KINDS.includes(kind), team = null, confirm = false, compact = false,
+  } = {}) {
     if (!ready() || !followable(kind, id)) return '';
     const shown = name || nameOf(kind, id);
     if (name) shownAs.set(key(kind, id), name);
     const withMute = muting && MUTE_KINDS.includes(kind);
     const at = team && TEAM_KINDS.includes(kind) ? String(team) : null;
     const confirming = Boolean(confirm) && kind === 'area';
-    return `<span class="fo" data-fo="${esc(kind)}" data-fo-id="${esc(id)}" data-fo-name="${esc(shown)}"${at ? ` data-fo-team="${esc(at)}"` : ''}${withMute ? ' data-fo-mute' : ''}${confirming ? ' data-fo-confirm' : ''}>${inner(kind, String(id), shown, withMute, at, confirming)}</span>`;
+    return `<span class="fo" data-fo="${esc(kind)}" data-fo-id="${esc(id)}" data-fo-name="${esc(shown)}"${at ? ` data-fo-team="${esc(at)}"` : ''}${withMute ? ' data-fo-mute' : ''}${confirming ? ' data-fo-confirm' : ''}${compact ? ' data-fo-compact' : ''}>${inner(kind, String(id), shown, withMute, at, confirming, compact)}</span>`;
   }
 
   /** Every button and list on the page, drawn again from the state. */
@@ -194,7 +206,7 @@ globalThis.Follow = (() => {
       const {
         fo: kind, foId: id, foName: name, foTeam: team,
       } = el.dataset;
-      el.innerHTML = ready() ? inner(kind, id, name, el.hasAttribute('data-fo-mute'), team || null, el.hasAttribute('data-fo-confirm')) : '';
+      el.innerHTML = ready() ? inner(kind, id, name, el.hasAttribute('data-fo-mute'), team || null, el.hasAttribute('data-fo-confirm'), el.hasAttribute('data-fo-compact')) : '';
     }
     if (pop.el?.matches(':popover-open')) drawPop();
     menu();

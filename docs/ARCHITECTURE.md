@@ -3336,8 +3336,30 @@ group of one child is that child, but a customer stays a bubble, and so do a fil
   stands for is shown on the clusters, where it is; one of a map no longer kept, which nothing
   stands for, picks nothing, never another topic. The panel says which it was.
 
+The panel without a pick has three tabs, a SegmentedControl at its top kept per browser as the
+sidebar keeps its list (ui/sidenav.js `lensOf`): **Overview** (the rising links, below and
+"Trends"; **Where topics are missing**, the areas by their gap, the threads of the last 26 weeks
+Clef was not asked about their confirmed topics yet, or all of an area's threads where it has
+none, the first eight and the rest folded; and the products no tech stack names), **Review · N**
+(New and proposed, below, N the decisions ready) and **Manage** (the areas and their topics,
+each with a compact Follow, a star, and a More actions menu of Change, Move to <team> and the
+agent's change in its history; who confirmed it, the cluster the inbox found it in, the agent's
+review and where Clef would put it are its name's title; and New area or topic). A pick on the
+map or in the sidebar shows its details instead, as before.
+
 **New and proposed** (`GET /api/topics/proposed`, src/topicpage.js `proposedTopics`,
-ui/topicnew.js), at the head of the panel without a pick, as the viewer may see it:
+ui/topicnew.js), the panel's Review, as the viewer may see it. Every item carries its
+`decision` (src/topicpage.js `decisionOf`, the one place that says it): `{ state, waiting,
+prepared }`, `ready` when a person can decide it now, else `gathering` with what it waits for
+(a split's part still to be written, "waiting for other splits", "needs one more map"; a draft
+its agent reviews; a catalog or balance proposal the agent has not prepared, or of a technology
+in no team's catalog), and `prepared`, the agent's prepared change (the prepared-decisions
+cron's, by `decisionKey`; only a finished run's, so a failed one stays gathering). Review lists
+**Ready to decide**, each a card saying what would change ("Merge A into B", "Make X a Feature
+of Y", "Split A into: p1, p2"), the agent's summary, its counts, its actions and its example
+threads folded, then **Upcoming decisions, gathering more data**, a row each with what it waits
+for, its detail folded. A split's reasons are its row's list of ids (`["share"]`; an object in rows from
+before, `splitReasons`). The items:
 
 - **Drafts**, the cron's ("found by the inbox": a row of `topic_writes`, followed through
   `topic_moves` to where it is now, `INBOX_WRITTEN`, whoever changed the file since, who is named
@@ -3398,14 +3420,13 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
 
 The filters are a team, the kinds shown and the threads a bubble needs; they, the groups opened
 (`open`), only what (`only`) and the pick are the page's address. A node picked shows what it
-shares threads with and its threads, each a link into the inbox; without a pick, the panel
-lists the gaps first (**Not in the tech stack**: the products no entry names, by their threads;
-those two customers or more name, then, folded, those of one customer, which are as likely a
-brand or a system of theirs, and a count of the names of one thread; adding one in a team's
-**Extraction rules**, or its name to an entry's description, makes Clef ask about it), then the
-**rising docs and links** (see "Trends"), then the topics with the share of their threads Clef
-tagged at all, the fewest first on a click: the topics Clef rarely tags are what its topic
-questions miss. A topic picked lists its docs and links (`topics[].facts`), each with a link to
+shares threads with and its threads, each a link into the inbox; without a pick, the panel's
+Overview lists the **rising links** (see "Trends"), where topics are missing (above), then the
+gaps of the tech stack (**Not in the tech stack**: the products no entry names, by their
+threads; those two customers or more name, then, folded, those of one customer, which are as
+likely a brand or a system of theirs, and a count of the names of one thread; adding one in a
+team's **Extraction rules**, or its name to an entry's description, makes Clef ask about it).
+A topic picked lists its docs and links (`topics[].facts`), each with a link to
 its page, its line and its trend; a click puts one on the chart.
 
 A **product or technology** picked says what the rest of the inbox knows of it, beside its threads

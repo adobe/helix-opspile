@@ -1035,6 +1035,11 @@ dialog.notifyhelp .apply { flex-wrap: wrap; }
   background: currentColor;
   mask: var(--s2-icon-volume-off) center / contain no-repeat;
 }
+/* A compact Follow (ui/follow.js `compact`): a star, outlined, filled once followed; quiet. */
+.spectrum .fo .fo-star { width: var(--spectrum-workflow-icon-size-75); height: var(--spectrum-workflow-icon-size-75); fill: none; stroke: currentColor; stroke-width: var(--spectrum-border-width-200); stroke-linejoin: round; }
+.spectrum .fo[data-fo-compact] .fo-b { padding: 0 var(--spectrum-spacing-75); }
+.spectrum .fo[data-fo-compact] .fo-b[aria-pressed="true"] { color: var(--spectrum-notice-visual-color); background: transparent; border-color: var(--spectrum-gray-300); }
+.spectrum .fo[data-fo-compact] .fo-b[aria-pressed="true"] .fo-star { fill: currentColor; }
 .spectrum .menu.fo-pop {
   position: fixed;
   inset: auto;

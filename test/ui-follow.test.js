@@ -206,6 +206,10 @@ describe('Follow (ui/follow.js)', () => {
     assert.match(draft, />Follow and confirm<\/button>/);
     assert.match(draft, /title="Follow to confirm the draft Purges, as you, and see threads about Purges in Personal once it is\."/);
     assert.match(Follow.button({ kind: 'area', id: 'seo', name: 'SEO' }), />Follow<\/button>/);
+    // Compact, in a table's row: a star, what it does in its label and title.
+    const compact = Follow.button({ kind: 'area', id: 'cdn/purges', name: 'Purges' }, { confirm: true, compact: true });
+    assert.match(compact, /data-fo-compact/);
+    assert.match(compact, /aria-label="Follow and confirm Purges"[^>]*title="Follow to confirm the draft Purges[^>]*><svg class="fo-star"/);
     const confirmed = {
       path: 'cdn/purges', team: 'edge', status: 'confirmed', by: 'mo@staff.example', name: 'Mo', via: 'follow', commit: 'c1',
     };
