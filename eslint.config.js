@@ -95,9 +95,10 @@ export default [
         Follow: 'readonly',
         // The search box's names, matched as you type, ui/searchnames.js (the inbox).
         SearchNames: 'readonly',
-        // The Topics page's graph, ui/topicgraph.js, its space, ui/topicspace.js, and its
-        // drawing, ui/topicview.js.
+        // The Topics page's graph, ui/topicgraph.js, its sidebar's lists, ui/topicnav.js, its
+        // space, ui/topicspace.js, and its drawing, ui/topicview.js.
         TopicGraph: 'readonly',
+        TopicNav: 'readonly',
         TopicSpace: 'readonly',
         TopicView: 'readonly',
         // The Topics page's trends: their counting, ui/trends.js, and their chart, ui/trendview.js.

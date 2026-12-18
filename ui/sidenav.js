@@ -20,8 +20,11 @@
  * Review, at the top from the first paint (ui/review.js), so nothing comes in above the rows.
  *
  * The rows are ranked by activity unless you ask for their names in order (the sort menu, kept
- * per list in the browser, `sortOf`). The pages draw the rows (`row`, `head`, `group`) and the
- * footer (`foot`); the menus are one popover (`menu`) the footer's buttons open.
+ * per list in the browser, `sortOf`). A sidebar of two lists shows one at a time, picked in a
+ * SegmentedControl under the search field (`lenses`, kept per browser too, `lensOf`); a row may
+ * show its share of the busiest as a thin meter under its name (`meter`) instead of a number.
+ * The pages draw the rows (`row`, `head`, `group`) and the footer (`foot`); the menus are one
+ * popover (`menu`) the footer's buttons open.
  *
  * Its look is ui/spectrum.css's ("the sidebar"), every page's.
  */
@@ -70,6 +73,31 @@ globalThis.SideNav = (() => {
 
   /** How list `key` is sorted: `activity` unless you asked for `name`. */
   const sortOf = (key) => (kept()[`sort:${key}`] === 'name' ? 'name' : 'activity');
+
+  /** Which of the lists `ids` sidebar `key` shows: the one picked last, else the first. */
+  const lensOf = (key, ids) => {
+    const k = kept()[`lens:${key}`];
+    return ids.includes(k) ? k : ids[0];
+  };
+  const setLens = (key, id) => keep(`lens:${key}`, id);
+
+  /**
+   * The SegmentedControl that picks which list sidebar `key` shows: `list` of `{ id, label,
+   * count }`, each a segment ("Areas · 18"), the one shown pressed.
+   */
+  function lenses(key, list) {
+    const on = lensOf(key, list.map((l) => l.id));
+    return `<div class="seg navlens" role="group" aria-label="List">${list.map((l) => `<button type="button" data-nav-lens="${esc(key)}" data-id="${esc(l.id)}" aria-pressed="${l.id === on}">${esc(l.label)}${l.count !== undefined ? ` <span class="n">· ${esc(l.count)}</span>` : ''}</button>`).join('')}</div>`;
+  }
+
+  /**
+   * A tree row's share as a thin meter under its name: `value` of `max` (the busiest in view), in
+   * tenths, at least one when there is any (ui/spectrum.css, as no style is inline).
+   */
+  function meter(value, max) {
+    const w = max > 0 && value > 0 ? Math.max(1, Math.min(10, Math.round((10 * value) / max))) : 0;
+    return `<span class="navmeter" aria-hidden="true"><span class="w${w}"></span></span>`;
+  }
 
   /** Whether the group `key` (likely duplicates, say) is open. */
   const isOpen = (key) => Boolean(kept()[`open:${key}`]);
@@ -229,8 +257,8 @@ globalThis.SideNav = (() => {
   }
 
   /**
-   * Wires a sidebar's own controls in `root` (its groups, its sort button): `redraw()` after a
-   * change. The pages wire their rows (`data-sel`) and their filter themselves.
+   * Wires a sidebar's own controls in `root` (its groups, its lists, its sort button): `redraw()`
+   * after a change. The pages wire their rows (`data-sel`) and their filter themselves.
    */
   function wire(root, redraw) {
     for (const b of root.querySelectorAll('[data-nav-group]')) {
@@ -238,6 +266,17 @@ globalThis.SideNav = (() => {
         setOpen(b.dataset.navGroup, b.getAttribute('aria-expanded') !== 'true');
         redraw();
         root.querySelector(`[data-nav-group="${CSS.escape(b.dataset.navGroup)}"]`)?.focus();
+      };
+    }
+    for (const b of root.querySelectorAll('[data-nav-lens]')) {
+      b.onclick = () => {
+        if (b.getAttribute('aria-pressed') === 'true') return;
+        setLens(b.dataset.navLens, b.dataset.id);
+        redraw();
+        // The other list, from its top.
+        const list = root.querySelector('.navlist');
+        if (list) list.scrollTop = 0;
+        root.querySelector(`[data-nav-lens="${CSS.escape(b.dataset.navLens)}"][data-id="${CSS.escape(b.dataset.id)}"]`)?.focus();
       };
     }
     const s = root.querySelector('[data-nav-sort]');
@@ -267,5 +306,6 @@ globalThis.SideNav = (() => {
 
   return {
     ICON, SORTS, sortOf, rank, head, tile, row, group, todo, foot, add, menu, sortMenu, wire, fill, reveal, isOpen, setOpen,
+    lensOf, setLens, lenses, meter,
   };
 })();

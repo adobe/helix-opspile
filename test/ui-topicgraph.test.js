@@ -62,6 +62,10 @@ describe('the Topics graph (ui/topicgraph.js)', () => {
     assert.equal(shut.all.get('topic:0').parent, 'tag:cdn');
     assert.equal(shut.all.get('topic:2').parent, null);
     assert.equal(shut.all.get('tag:_none').label, 'Not in an area');
+    // Sorted into no area, it and its topic alone (the sidebar lists them apart).
+    assert.equal(shut.all.get('tag:_none').unsorted, true);
+    assert.equal(shut.all.get('topic:2').unsorted, true);
+    assert.equal(Boolean(shut.all.get('tag:cdn').unsorted || shut.all.get('topic:0').unsorted), false);
     const opened = TopicGraph.build(map, { shown: ['topic'], min: 1, open: ['tag:cdn'] });
     assert.deepEqual(drawn(opened), ['topic:0', 'topic:1', 'topic:2']);
     assert.equal(opened.all.get('tag:cdn').open, true);

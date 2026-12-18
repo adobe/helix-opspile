@@ -43,6 +43,7 @@ import followJs from '../ui/follow.js' with { type: 'text' };
 import followSuggestJs from '../ui/followsuggest.js' with { type: 'text' };
 import searchNamesJs from '../ui/searchnames.js' with { type: 'text' };
 import topicGraphJs from '../ui/topicgraph.js' with { type: 'text' };
+import topicNavJs from '../ui/topicnav.js' with { type: 'text' };
 import topicSpaceJs from '../ui/topicspace.js' with { type: 'text' };
 import topicViewJs from '../ui/topicview.js' with { type: 'text' };
 import trendsJs from '../ui/trends.js' with { type: 'text' };
@@ -95,6 +96,7 @@ export const SCRIPTS = {
   'followsuggest.js': followSuggestJs,
   'searchnames.js': searchNamesJs,
   'topicgraph.js': topicGraphJs,
+  'topicnav.js': topicNavJs,
   'topicspace.js': topicSpaceJs,
   'topicview.js': topicViewJs,
   'trends.js': trendsJs,

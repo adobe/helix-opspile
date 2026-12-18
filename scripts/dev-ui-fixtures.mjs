@@ -544,6 +544,21 @@ export const PRODUCT_ICONS = {
 };
 
 /**
+ * More products the threads of the made-up map's topics name (dev-ui-topics.mjs, by topic, as its
+ * PRODUCTS), drawn apart so the rest of the map stays as it was, for the Topics page's sidebar
+ * (ui/topicnav.js): Adobe's Products go past their cap, the busiest shown and the rest behind
+ * "+N more", two of them so rare they are quiet; and Commerce and data, a layer of the others',
+ * has its quiet ones folded behind "+N quiet" when opened.
+ */
+export const TOPIC_NAV_PRODUCTS = {
+  3: { 'App Builder': 0.3 },
+  9: { 'Own cloud services': 0.2 },
+  10: { 'Site search': 0.3, CRM: 0.02, 'ERP and PIM': 0.02 },
+  12: { Workfront: 0.02 },
+  19: { Target: 0.3, 'Journey Optimizer': 0.25, Campaign: 0.02 },
+};
+
+/**
  * The topics under the areas in the preview (src/areas.js), as files of the teams' knowledge bases
  * (dev-ui-kb.mjs writes them): `[path, title, description, status, confirmed]`. The Topics page
  * lists each under its area with its status: a part of a topic (a draft, Follow and confirm), a

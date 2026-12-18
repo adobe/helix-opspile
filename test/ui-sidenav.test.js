@@ -87,6 +87,27 @@ describe('the sidebar of Teams, Customers and Topics', () => {
     assert.match(SideNav.group(args), /aria-expanded="true"[\s\S]*<span class="navbadge">2<\/span>[\s\S]*<i>rows<\/i>/);
   });
 
+  it('shows one of two lists, the one picked last, and a row\'s share as a meter', () => {
+    const { SideNav, kept } = load();
+    const lists = [{ id: 'areas', label: 'Areas', count: 12 }, { id: 'products', label: 'Products', count: 3 }];
+    assert.equal(SideNav.lensOf('topics', ['areas', 'products']), 'areas');
+    const html = SideNav.lenses('topics', lists);
+    assert.match(html, /^<div class="seg navlens" role="group" aria-label="List">/);
+    assert.match(html, /data-id="areas" aria-pressed="true">Areas <span class="n">· 12<\/span>/);
+    assert.match(html, /data-id="products" aria-pressed="false">Products/);
+    SideNav.setLens('topics', 'products');
+    assert.equal(JSON.parse(kept.get('opspile.sidenav'))['lens:topics'], 'products');
+    assert.match(SideNav.lenses('topics', lists), /data-id="products" aria-pressed="true"/);
+    // One it no longer has is the first.
+    assert.equal(SideNav.lensOf('topics', ['areas']), 'areas');
+    // A meter in tenths of the busiest, at least one of any, none of nothing.
+    assert.match(SideNav.meter(5, 10), /<span class="w5"><\/span>/);
+    assert.match(SideNav.meter(0.01, 10), /class="w1"/);
+    assert.match(SideNav.meter(10, 10), /class="w10"/);
+    assert.match(SideNav.meter(0, 10), /class="w0"/);
+    assert.match(SideNav.meter(3, 0), /class="w0"/);
+  });
+
   it('counts the threads active in the last 30 days', () => {
     assert.equal(ACTIVE_DAYS, 30);
     assert.equal(activeSince(Date.parse('2026-03-31T12:00:00.000Z')), '2026-03-01T12:00:00.000Z');

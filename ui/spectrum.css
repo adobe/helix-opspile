@@ -1333,6 +1333,15 @@ dialog.notifyhelp .apply { flex-wrap: wrap; }
   border-top: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
 }
 .sidenav .navfoot .fill { flex: 1; }
+/* Which of two lists it shows (`lenses`): a SegmentedControl as wide as the sidebar, under the
+   search field, each segment its list's name and how many it has. */
+.sidenav .navlens { flex: none; display: flex; margin: 0 0 var(--spectrum-spacing-200); }
+.sidenav .navlens button {
+  flex: 1; min-width: 0; height: var(--spectrum-component-height-75); padding: 0 var(--spectrum-spacing-100);
+  overflow: hidden; font-size: var(--spectrum-font-size-75); text-overflow: ellipsis; white-space: nowrap;
+}
+.sidenav .navlens button .n { font-weight: var(--spectrum-regular-font-weight); font-variant-numeric: tabular-nums; }
+.sidenav .navlens button[aria-pressed="false"] .n { color: var(--spectrum-neutral-subdued-content-color-default); }
 /* A section's header: SideNav's, small, medium weight, subdued; the gap above it is the rows'. */
 .sidenav .navhead {
   margin: calc(var(--spectrum-side-navigation-item-to-header) - var(--spectrum-side-navigation-item-to-item)) 0 calc(var(--spectrum-side-navigation-header-to-item) - var(--spectrum-side-navigation-item-to-item));
@@ -1379,6 +1388,27 @@ dialog.notifyhelp .apply { flex-wrap: wrap; }
   background: none; border: 0; border-radius: 0; cursor: pointer;
 }
 .sidenav .navrow > .pick:hover { background: none; }
+/* A row's share of the busiest in its list (`meter`): a thin meter under its name, in tenths, as
+   wide as the name and what follows it, so that every row's measures the same. Its visual spans
+   both lines; what follows the name (a trend) is on the name's. A tree's row (`.pick`) has it. */
+.sidenav .navrow > .pick:has(> .navmeter) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: auto auto;
+  align-content: center; align-items: center; column-gap: 0; row-gap: var(--spectrum-spacing-50);
+}
+.sidenav .navrow > .pick:has(> .navmeter) > :first-child { grid-row: 1 / 3; margin-inline-end: var(--spectrum-text-to-visual-100); }
+.sidenav .navrow > .pick:has(> .navmeter) > .nm { grid-column: 2; grid-row: 1; }
+.sidenav .navrow > .pick:has(> .navmeter) > :not(:first-child, .nm, .navmeter) { grid-row: 1; margin-inline-start: var(--spectrum-text-to-visual-100); }
+.sidenav .navrow > .pick > .navmeter { grid-column: 2 / -1; grid-row: 2; }
+.sidenav .navmeter {
+  display: block; height: var(--spectrum-border-width-200); overflow: hidden;
+  background: var(--spectrum-gray-200); border-radius: var(--spectrum-corner-radius-full);
+}
+.sidenav .navmeter > span { display: block; width: 0; height: 100%; background: var(--spectrum-gray-500); border-radius: var(--spectrum-corner-radius-full); }
+.sidenav .navrow.on .navmeter > span { background: var(--spectrum-neutral-content-color-default); }
+.sidenav .navmeter > .w1 { width: 10%; } .sidenav .navmeter > .w2 { width: 20%; } .sidenav .navmeter > .w3 { width: 30%; }
+.sidenav .navmeter > .w4 { width: 40%; } .sidenav .navmeter > .w5 { width: 50%; } .sidenav .navmeter > .w6 { width: 60%; }
+.sidenav .navmeter > .w7 { width: 70%; } .sidenav .navmeter > .w8 { width: 80%; } .sidenav .navmeter > .w9 { width: 90%; }
+.sidenav .navmeter > .w10 { width: 100%; }
 /* Its visual: an icon, a letter on a gray square, or a color, all of one size. */
 .sidenav .navrow :is(.ico, .navtile) { flex: none; width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); border-radius: var(--spectrum-corner-radius-75); }
 .sidenav .navrow .ico { object-fit: contain; }

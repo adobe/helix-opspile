@@ -36,7 +36,8 @@
  * - `GET /api/topics` has the tree too (src/topicpage.js `topicTree`: the map's threads by path)
  *   and what each cluster of the kept maps stands for (`clusterPaths`), how much of each area its
  *   confirmed topics cover (src/topiccoverage.js, counts only), and the trends' data the paths'
- *   names and the taxonomy's marks (`withTree`).
+ *   names and the taxonomy's marks (`withTree`); and which products are Adobe's and the layer of
+ *   each, for the sidebar (`topicCatalog`).
  */
 
 import { readText } from './agent/repos.js';
@@ -63,6 +64,8 @@ import {
   clusterPaths, proposedTopics, taxonomyEvents, topicTree, treeRows,
 } from './topicpage.js';
 import { iconMaps } from './techicon.js';
+import { ADOBE } from './catalog.js';
+import { LAYERS, techLayers } from './stack.js';
 import {
   assignPending, matchTerm, trendsData, trendThreads,
 } from './trends.js';
@@ -181,10 +184,37 @@ export async function openMerges(env) {
   }));
 }
 
+/**
+ * What the sidebar of the Topics page sorts the products by (ui/topicnav.js), from the catalog
+ * (src/catalog.js, tech_stack): which technologies are Adobe's (`adobe`: the portal's, or one
+ * under adobe/), the layer of each (`layer`, src/stack.js: the admin team's file first, then
+ * the other teams'), and the layers in their order, with their names (`layers`). An id from
+ * before a move (tech_moves) is as the technology it is now, as labels may still name it.
+ */
+export async function topicCatalog(env) {
+  const [{ results: rows }, { results: moved }] = await Promise.all([
+    env.DB.prepare('SELECT tech, layer, portal FROM tech_stack ORDER BY team = ? DESC, team')
+      .bind(ADMIN_TEAM).all(),
+    env.DB.prepare('SELECT old, tech FROM tech_moves').all().catch(() => ({ results: [] })),
+  ]);
+  const layer = techLayers(rows);
+  const adobe = new Set((rows || []).filter((r) => r.portal || String(r.tech).startsWith(`${ADOBE}/`))
+    .map((r) => r.tech));
+  for (const m of moved || []) {
+    if (!layer[m.old] && layer[m.tech]) {
+      layer[m.old] = layer[m.tech];
+    }
+    if (adobe.has(m.tech)) {
+      adobe.add(m.old);
+    }
+  }
+  return { adobe: [...adobe].sort(), layer, layers: LAYERS.map(({ id, name }) => ({ id, name })) };
+}
+
 /** GET /api/topics. `follows` is the viewer's, as GET /api/follows answers it. */
 export async function topicsPage(env, me, follows) {
   const [
-    latest, areas, teams, names, memberships, icons, clusters, rebuild, coverage, picks,
+    latest, areas, teams, names, memberships, icons, clusters, rebuild, coverage, picks, catalog,
   ] = await Promise.all([
     latestTopicMap(env), allAreas(env), areaTeams(env, me),
     env.DB.prepare('SELECT slug, name FROM teams ORDER BY slug').all(),
@@ -194,6 +224,7 @@ export async function topicsPage(env, me, follows) {
     rebuildState(env).catch(() => null),
     coverageOf(env),
     topicTeams(env),
+    topicCatalog(env).catch(() => null),
   ]);
   // The map's threads by path (Clef's answers): the bubbles of the tree (src/topicpage.js).
   const tree = latest ? await topicTree(env, latest.map.threads.map((t) => t.key))
@@ -212,6 +243,9 @@ export async function topicsPage(env, me, follows) {
     members,
     // The icons of the products (src/techicon.js): by technology, and by the product a group is.
     icons,
+    // Which products are Adobe's and the layer of each (`topicCatalog`), for the sidebar; null
+    // when it could not be read (the sidebar then lists them as the graph has them).
+    catalog,
     follows,
     // The tree's paths and the map's threads in each; which file each kept map's clusters stand
     // for now, for the addresses of clusters from before (`topic:<n>`).
