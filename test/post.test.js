@@ -270,6 +270,39 @@ describe('mentions', () => {
     );
   });
 
+  it('finds an @Name its account writes in another order, among the channel\'s people', async () => {
+    const e = withAccounts(env());
+    const key = 'slack:E1:C1:1.1';
+    const add = e.DB.sqlite.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name,
+      staff, fetched_at) VALUES ('slack', 'E1', ?, 'person', ?, ?, '2026-10-21T10:00:00Z')`);
+    const member = e.DB.sqlite.prepare(`INSERT INTO channel_members (source, tenant, channel_id,
+      user_id) VALUES ('slack', 'E1', 'C1', ?)`);
+    // Made-up people, named as some tenants name them.
+    add.run('U41', 'Lark, Gil (Acme)', 0);
+    add.run('U42', 'Moss Hal', 0);
+    add.run('U44', 'Ivo Reed', 0);
+    add.run('U45', 'Reed, Ivo', 1);
+    member.run('U42');
+    // Not in the channel: nobody, though the name is theirs in another order.
+    assert.deepEqual(await writtenMentions(e, key, 'Hi @Gil Lark, thanks'), []);
+    member.run('U41');
+    // A colleague named by the first word: the longer name in another order is still found.
+    add.run('U43', 'Gil', 1);
+    const text = 'Hi @Gil Lark and @hal moss: see @Gil.';
+    const found = await writtenMentions(e, key, text);
+    assert.deepEqual(found.sort((a, b) => a.id.localeCompare(b.id)), [
+      { id: 'U41', name: 'Gil Lark', kind: 'person' },
+      { id: 'U42', name: 'hal moss', kind: 'person' },
+      { id: 'U43', name: 'Gil', kind: 'person' },
+    ]);
+    assert.equal(slackText(text, found), 'Hi <@U41> and <@U42>: see <@U43>.');
+    // A name someone has exactly is theirs, whoever in the channel has it in another order.
+    member.run('U45');
+    assert.deepEqual(await writtenMentions(e, key, '@Ivo Reed'), []);
+    // One word is no name in another order.
+    assert.deepEqual(await writtenMentions(e, key, '@Moss'), []);
+  });
+
   it('mentions the account a person uses when they have two of one name', async () => {
     const e = withAccounts(env());
     const key = 'slack:E1:C1:1.1';

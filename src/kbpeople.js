@@ -15,6 +15,7 @@ import { json } from './http.js';
 import { repoName } from './kb.js';
 import { access } from './kbaccess.js';
 import { personCard } from './person.js';
+import { personNameKey } from './personname.js';
 import { listFiles, readBlobs } from './agent/repos.js';
 import {
   CONTACTS, personSlug, RESERVED, scalar, splitFrontmatter, strings,
@@ -58,7 +59,8 @@ export function parseContact(path, text) {
 
 /**
  * The Contact of the person `who` (`{ email, names }`) among `contacts`, or null: the one with
- * their address, else the one whose file name, title or aliases are one of their names.
+ * their address, else the one whose file name, title or aliases are one of their names, else
+ * one of them in another order (`personNameKey`).
  */
 export function matchContact(contacts, { email, names = [] }) {
   const mail = String(email || '').toLowerCase();
@@ -72,10 +74,16 @@ export function matchContact(contacts, { email, names = [] }) {
   if (!wanted.size) {
     return null;
   }
-  const slugsOf = (c) => [
-    c.path.split('/').pop().replace(/\.md$/, ''), c.title, ...c.aliases,
-  ].map(personSlug);
-  return contacts.find((c) => slugsOf(c).some((s) => wanted.has(s))) || null;
+  const namesOf = (c) => [c.path.split('/').pop().replace(/\.md$/, ''), c.title, ...c.aliases];
+  const hit = contacts.find((c) => namesOf(c).map(personSlug).some((s) => wanted.has(s)));
+  if (hit) {
+    return hit;
+  }
+  // A name in another order (Teams' `Last First`, which `personSlug` cannot tell from a first
+  // name): only of two words or more, so that a first name alone finds nobody new.
+  const keys = new Set(names.map(personNameKey).filter((k) => k.includes(' ')));
+  return (keys.size && contacts.find((c) => namesOf(c).map(personNameKey)
+    .some((k) => keys.has(k)))) || null;
 }
 
 /** The Contacts of one knowledge base (`reader`: `{ list(artifact), blobs(artifact, hashes) }`). */

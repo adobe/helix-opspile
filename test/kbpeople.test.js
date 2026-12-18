@@ -63,6 +63,10 @@ describe('people in the knowledge bases', () => {
     assert.equal(matchContact(list, { names: ['jo'] }).path, 'contacts/jo.md');
     assert.equal(matchContact(list, { email: 'nobody@acme.example', names: ['Nobody'] }), null);
     assert.equal(matchContact(list, { names: [] }), null);
+    // A name in another order, as some tenants write them; a first name alone finds nobody.
+    assert.equal(matchContact(list, { names: ['Ops Dana'] }).path, 'contacts/dana-ops.md');
+    assert.equal(matchContact(list, { names: ['WEBER JOHANNA (ACME)'] }).path, 'contacts/jo.md');
+    assert.equal(matchContact(list, { names: ['Reyes'] }), null);
   });
 
   it('looks in each knowledge base, in order, and reads a blob once', async () => {

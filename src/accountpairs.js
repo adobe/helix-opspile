@@ -11,6 +11,7 @@
  */
 
 import { json } from './http.js';
+import { personNameKey } from './personname.js';
 
 /**
  * A customer's people with more than one account (migration 0106). The customers' people are no
@@ -21,10 +22,11 @@ import { json } from './http.js';
  * the accounts the admin team says are one person too (`sameAccounts`).
  *
  * What it is asked about (`listAccountPairs`): two accounts outside Adobe, of no person, with the
- * same full name and different mail addresses (the agency's and the customer's, a new job, a
- * second address), both of which posted. Each is a thread of the admin team's inbox
- * (src/requestthreads.js), where it says one person or two people (`decideAccountPair`, `PUT
- * /api/admin/account-pairs`); a name alone does not merge anyone.
+ * same full name (`nameKey`: in any order, without a company in parentheses) and different mail
+ * addresses (the agency's and the customer's, a new job, a second address), both of which posted.
+ * Each is a thread of the admin team's inbox (src/requestthreads.js), where it says one person
+ * or two people (`decideAccountPair`, `PUT /api/admin/account-pairs`); a name alone does not
+ * merge anyone.
  */
 
 const KEY = "i.source || ':' || i.tenant || ':' || i.user_id";
@@ -33,11 +35,12 @@ const SEP = '|';
 
 const clean = (v, n = 300) => String(v ?? '').trim().slice(0, n);
 
-/** A name as two accounts of one person may write it: without accents, case or punctuation. */
-export const nameKey = (s) => String(s || '').normalize('NFKD').replace(/\p{M}+/gu, '')
-  .toLowerCase()
-  .replace(/[^\p{L}\p{N}]+/gu, ' ')
-  .trim();
+/**
+ * A name as two accounts of one person may write it (src/personname.js): without accents, case,
+ * punctuation or what follows in parentheses, its words in any order, so that Teams' `Last,
+ * First (Org)` is Slack's `First Last`.
+ */
+export const nameKey = personNameKey;
 
 /** The id of the pair of accounts `a` and `b`, either way round: `<a>|<b>`, a < b. */
 export const pairId = (a, b) => (a < b ? `${a}${SEP}${b}` : `${b}${SEP}${a}`);

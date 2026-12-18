@@ -107,7 +107,11 @@ const KAI = pairId('slack:T:K2', 'teams:T:K1');
 
 describe('a customer\'s two accounts that may be one person', () => {
   it('writes names alike, and counts the accounts of one address or said to be one as one', () => {
-    assert.equal(nameKey('  Lu  Wén, Jr. '), 'lu wen jr');
+    assert.equal(nameKey('  Lu  Wén, Jr. '), 'jr lu wen');
+    // The orders and suffixes tenants write names with are one name.
+    for (const n of ['Wen, Lu (Acme)', 'WEN,LU', 'Wen Lu', 'Lu Wen [EXT]', 'Lu Wen <lu@acme.example>']) {
+      assert.equal(nameKey(n), 'lu wen', n);
+    }
     assert.equal(nameKey(null), '');
     assert.equal(pairId('b', 'a'), 'a|b');
     const same = sameAccounts([
@@ -143,6 +147,14 @@ describe('a customer\'s two accounts that may be one person', () => {
       ['slack:T:A2', 'slack:T:A3'], ['lu@acme.example'], 2, 'Lu  Wén',
     ]);
     assert.equal(await undecidedPairCount(e), 2);
+  });
+
+  it('pairs two accounts that write one name in another order, or with a company after it', async () => {
+    const e = env();
+    e.DB.sqlite.exec("UPDATE identities SET name = 'MOREAU,KAI (Globex)' WHERE user_id = 'K2'");
+    assert.deepEqual((await listAccountPairs(e)).map((p) => p.id), [LU, KAI]);
+    e.DB.sqlite.exec("UPDATE identities SET name = 'Moreau Kai' WHERE user_id = 'K2'");
+    assert.deepEqual((await listAccountPairs(e)).map((p) => p.id), [LU, KAI]);
   });
 
   it('is a thread of the admin team\'s inbox, decided there; a customer\'s overview follows', async () => {
