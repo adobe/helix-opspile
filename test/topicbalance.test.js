@@ -241,6 +241,31 @@ describe('the balance in D1', () => {
     assert.equal(rows(6).length, 0);
   });
 
+  it('leaves no older map\'s proposals standing once a newer map balances, with none or late', async () => {
+    const {
+      env, DB, input, states,
+    } = world();
+    await balanceMap(env, { id: 6 }, input());
+    await balanceMap(env, { id: 7 }, input(6));
+    assert.ok(Object.values(states(7)).every((s) => s === 'proposed'));
+    // Map 8 balances cleanly: nothing to propose.
+    const clean = await balanceMap(env, { id: 8 }, { ...input(7), rows: [] });
+    assert.equal(clean.proposals, 0);
+    assert.ok(Object.values(states(7)).every((s) => s === 'stale'));
+    // The prepared decisions' cron's pick, and the page's list: nothing.
+    assert.deepEqual(DB.sqlite.prepare(`SELECT key FROM topic_balance WHERE state = 'proposed'
+      AND map = (SELECT MAX(map) FROM topic_balance)`).all(), []);
+    assert.deepEqual(await balanceProposals(env), []);
+    // Map 7's job delivered again late, after map 8's: its rows stay stale, and a fresh one is too.
+    DB.sqlite.exec('DELETE FROM topic_balance WHERE map = 7');
+    await balanceMap(env, { id: 7 }, input(6));
+    assert.ok(Object.values(states(7)).every((s) => s === 'stale'));
+    assert.deepEqual(await balanceProposals(env), []);
+    // Map 9 proposes again: it is what stands.
+    await balanceMap(env, { id: 9 }, input(8));
+    assert.equal((await balanceProposals(env)).length, 6);
+  });
+
   it('waits while a split or a merge of its paths is open, and says no to one a path of changed', async () => {
     const {
       env, DB, input, rows,

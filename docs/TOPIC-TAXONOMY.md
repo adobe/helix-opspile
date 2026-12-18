@@ -204,7 +204,9 @@ What it proposes (`topic_balance`, `balance` in GET /api/topics/proposed), for r
 
 A proposal is `proposed` once two maps in a row make it (its key; a split's every part at MATCH
 with one of the map before's), nobody dismissed it and no split or merge of its paths is open; the
-prepared decisions' cron then has its agent prepare it, and the page shows it `ready`. A person
+prepared decisions' cron then has its agent prepare it, and the page shows it `ready`. Only the
+newest balanced map's proposals stand (`topic_balance_runs`): a map that proposes nothing makes
+the older ones `stale`. A person
 dismisses it for good (POST /api/topics/balance/dismiss). The constants are reasoned from the
 split's and the merges' measurements, not fitted: a dry run on a made-up tree is
 `node scripts/topic-balance-dryrun.mjs`. Still to come:
@@ -295,7 +297,8 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
   until the target lists it.
 - **TopicBalance.tla** (built, after stage 7): the balance's proposals map after map, two maps'
   jobs at once, a job delivered again, a dismissal, a split of its paths opening. None proposed
-  once dismissed or while a split of its paths is open, and none before two maps made it.
+  once dismissed or while a split of its paths is open, none before two maps made it, and none
+  of an older map once a newer one balanced.
 - **TopicBackfill.tla** (built, stage 2): answers asked per thread and path, a failed call
   keeping nothing, a label and a backfill at once never leaving a path asked without its answer.
 

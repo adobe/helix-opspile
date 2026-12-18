@@ -2148,24 +2148,29 @@ split again, and a concurrent reconcile deleting a claimed part before its recor
 
 **Topic balance.** none → once (the first map to propose it), waiting (a split or a merge of its
 paths open), no (dismissed, or a path changed since the read: for that map only) or proposed →
-gone two maps later (src/topicbalance.js `balanceMap`, `topic_balance`). After the split's batch,
+stale (a newer map balanced) → gone two maps later (src/topicbalance.js `balanceMap`, `topic_balance`). After the split's batch,
 in the same job ("Topic rebuild"), the balance of the map reads the map before's proposals and
-writes one batch: the rows of the maps before the previous one deleted, and a row per proposal
-(`INSERT OR IGNORE` by map and key, so a job delivered again changes nothing), its state decided
-in the batch (BALANCE_STATE): `no` when its key is in `topic_balance_dismissed` or a person
+writes one batch: the rows of the maps before the previous one deleted, the map recorded as
+balanced (`topic_balance_runs`, whether it proposes anything or not), the older maps' `proposed`
+rows made `stale`, and a row per proposal (`INSERT OR IGNORE` by map and key, so a job delivered
+again changes nothing), its state decided in the batch (BALANCE_STATE): `stale` when a newer map
+balanced already (its job ran first), `no` when its key is in `topic_balance_dismissed` or a person
 dismissed a split of its path (DISMISSED_SPLIT), `waiting` while a split of one of its paths is
 open (OPEN_SPLIT, of any map), a draft is under a path it would split, or a merge of one is not
 done (`topic_merges`), `once` when the map before did not make it (its key, and a split's every
-part at MATCH), else `proposed`, which the prepared decisions' cron picks up (the newest map's).
+part at MATCH), else `proposed`, which the prepared decisions' cron picks up (the newest map's). Without the
+`stale` marking, a newer map that balanced cleanly and proposed nothing would leave the older
+map's rows the newest of the table, and the cron would keep picking them.
 Decided from the read before the batch instead, a dismissal or a split landing between them
 would be proposed anyway. A dismissal (POST /api/topics/balance/dismiss) is one batch: its key
 kept for good and its rows `no`; keeping the key alone would leave a row proposed before it
 proposed. A balance that fails writes nothing and is logged; the next map's proposals are then
 `once` again (a failure is never a no). The cron writes no file of a proposal. Model:
 [TopicBalance.tla](models/TopicBalance.tla) (three maps' balances of one proposal, at once or in
-any order, a job delivered again, a dismissal, a split of its paths opening and closing; `Broken`
-configurations: dismissed and open each decided from the read, a dismissal that leaves the rows,
-and a proposal proposed on first sight).
+any order, a map that proposes nothing, a job delivered again, a dismissal, a split of its paths
+opening and closing; `Broken` configurations: dismissed and open each decided from the read, a
+dismissal that leaves the rows, a proposal proposed on first sight, and an older map's proposed
+rows left standing after a newer map balanced).
 
 **Topic merges.** none → open → deleted → done, or open or deleted and left half done → done
 when the merge is asked again (`topic_merges`, src/topicsapi.js `mergeAcross`). A merge of a topic

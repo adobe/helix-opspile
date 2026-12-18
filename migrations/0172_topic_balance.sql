@@ -14,8 +14,9 @@
 -- threads over twelve, `pressure` and `score` (src/topicbalance.js); `before` and `after` (JSON
 -- `{ n, cv, gini, cost }`) the level's evenness without and with it; `why` (JSON) its reasons.
 -- `state`: once (not proposed by the map before), waiting (a split or a merge of its paths is
--- open), no (dismissed, or a path changed since the read: for this map only), proposed. The rows
--- of the maps before the previous one are deleted.
+-- open), no (dismissed, or a path changed since the read: for this map only), proposed, stale (a
+-- newer map balanced since: its proposals, or none, are what stands). The rows of the maps before
+-- the previous one are deleted.
 CREATE TABLE topic_balance (
   map INTEGER NOT NULL,
   key TEXT NOT NULL,
@@ -42,6 +43,15 @@ CREATE TABLE topic_balance (
 );
 CREATE INDEX topic_balance_state ON topic_balance (state, map);
 CREATE INDEX topic_balance_key ON topic_balance (key);
+
+-- The maps whose balance ran (its batch), with how many proposals they made, none too: what
+-- stands is the newest's, so a map that proposes nothing leaves no older map's proposals standing.
+-- The rows of the maps before the previous one are deleted.
+CREATE TABLE topic_balance_runs (
+  map INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  proposals INTEGER NOT NULL DEFAULT 0
+);
 
 -- The proposals a person dismissed on the Topics page (POST /api/topics/balance/dismiss), by key:
 -- kept, so that no map proposes them again. `by` the person's email.

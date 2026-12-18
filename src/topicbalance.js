@@ -468,7 +468,9 @@ const parse = (s, fallback) => {
 
 /**
  * SQL, bound `?1` the key, `?2` the proposal's paths (JSON), `?3` its kind, `?4` its `again`, `?5`
- * OPEN_MS ago: the state of a proposal as the batch that writes it sees D1. `no` when a person
+ * OPEN_MS ago, `?6` the map: the state of a proposal as the batch that writes it sees D1. `stale`
+ * when a newer map balanced already (`topic_balance_runs`: its job ran first, or this one was
+ * delivered again late); `no` when a person
  * dismissed it, or dismissed a split of its path (DISMISSED_SPLIT), or one of its paths is no
  * confirmed item any more (changed since the read); `waiting` while a split of one of its paths
  * is open (OPEN_SPLIT, of any map, this one's too), a draft is under one being split, or a merge
@@ -476,6 +478,7 @@ const parse = (s, fallback) => {
  * `proposed`. `outcome` says why it is not.
  */
 export const BALANCE_STATE = `SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM topic_balance_runs r WHERE r.map > ?6) THEN 'stale'
     WHEN EXISTS (SELECT 1 FROM topic_balance_dismissed d WHERE d.key = ?1) THEN 'no'
     WHEN ?3 != '${MERGE}' AND EXISTS (SELECT 1 FROM json_each(?2) j
       WHERE ${DISMISSED_SPLIT('j.value')}) THEN 'no'
@@ -512,8 +515,10 @@ async function previousBalance(env, previousId) {
 /**
  * Cron, the split's hook (src/topicsplit.js splitMap, after its batch; src/topicrebuild.js passes
  * it): the balance of map `built` (planBalance), in one batch: the rows of the maps before the
- * previous one deleted, and a row of `topic_balance` per proposal, its state decided in the batch
- * (BALANCE_STATE), `INSERT OR IGNORE` by map and key, so a job run again changes nothing.
+ * previous one deleted, the map recorded as balanced (`topic_balance_runs`, proposals or none),
+ * the older maps' `proposed` rows made `stale` (a map that proposes nothing leaves none of an
+ * older map's to pick up), and a row of `topic_balance` per proposal, its state decided in the
+ * batch (BALANCE_STATE), `INSERT OR IGNORE` by map and key, so a job run again changes nothing.
  * `{ levels, proposals, proposed, ms }`, or `{ error }`: a balance that failed writes nothing, and
  * the next map proposes again (its proposals `once`: a failure is never a no).
  */
@@ -532,6 +537,11 @@ export async function balanceMap(env, built, {
     const since = new Date(now.getTime() - OPEN_MS).toISOString();
     const statements = [
       db.prepare('DELETE FROM topic_balance WHERE map < ?').bind(previousId ?? built.id),
+      db.prepare('DELETE FROM topic_balance_runs WHERE map < ?').bind(previousId ?? built.id),
+      db.prepare(`INSERT OR IGNORE INTO topic_balance_runs (map, at, proposals)
+        VALUES (?, ?, ?)`).bind(built.id, at, proposals.length),
+      db.prepare(`UPDATE topic_balance SET state = 'stale', outcome = 'a newer map balanced'
+        WHERE map < ? AND state = 'proposed'`).bind(built.id),
     ];
     for (const p of proposals) {
       statements.push(db.prepare(`INSERT OR IGNORE INTO topic_balance (map, key, kind, level,
@@ -539,7 +549,7 @@ export async function balanceMap(env, built, {
           pressure, score, before, after, why, state, outcome, found_at)
         SELECT ?6, ?1, ?3, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
           ?21, s.state, CASE s.state WHEN 'no' THEN s.no
-            WHEN 'waiting' THEN 'a split or a merge of it is open' ELSE NULL END, ?22
+            WHEN 'stale' THEN 'a newer map balanced' WHEN 'waiting' THEN 'a split or a merge of it is open' ELSE NULL END, ?22
         FROM (${BALANCE_STATE}) s`).bind(
         p.key,
         JSON.stringify(p.paths),
@@ -612,14 +622,15 @@ export async function dismissBalance(env, key, by, now = new Date()) {
 }
 
 /**
- * The proposals of the newest map that made any (GET /api/topics/proposed `balance`), but the
- * dismissed ones: counts and paths only, never which threads. `[{ key, kind, level, depth, path,
- * into?, from?, parts?: [{ threads, customers }], threads, customers, siblings, target, pressure,
- * score, before, after, why, state, waiting, map, at }]`, `waiting` why one is not `proposed`.
+ * The proposals of the newest map balanced (`topic_balance_runs`: none when it proposed nothing;
+ * GET /api/topics/proposed `balance`), but the dismissed ones: counts and paths only, never
+ * which threads. `[{ key, kind, level, depth, path, into?, from?, parts?: [{ threads, customers
+ * }], threads, customers, siblings, target, pressure, score, before, after, why, state, waiting,
+ * map, at }]`, `waiting` why one is not `proposed`.
  */
 export async function balanceProposals(env) {
   const { results } = await env.DB.prepare(`SELECT b.* FROM topic_balance b
-    WHERE b.map = (SELECT MAX(map) FROM topic_balance) AND b.state != 'no'
+    WHERE b.map = (SELECT MAX(map) FROM topic_balance_runs) AND b.state NOT IN ('no', 'stale')
       AND NOT EXISTS (SELECT 1 FROM topic_balance_dismissed d WHERE d.key = b.key)
     ORDER BY b.depth, b.level, b.score DESC, b.key`).all().catch(() => ({ results: [] }));
   return (results || []).map((r) => {
