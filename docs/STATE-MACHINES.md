@@ -2146,6 +2146,27 @@ one run dying; `Broken` configurations: a written part not keeping the split ope
 unwritten part not keeping it open, open decided from the read before the batch, a dismissed split
 split again, and a concurrent reconcile deleting a claimed part before its record).
 
+**Topic balance.** none → once (the first map to propose it), waiting (a split or a merge of its
+paths open), no (dismissed, or a path changed since the read: for that map only) or proposed →
+gone two maps later (src/topicbalance.js `balanceMap`, `topic_balance`). After the split's batch,
+in the same job ("Topic rebuild"), the balance of the map reads the map before's proposals and
+writes one batch: the rows of the maps before the previous one deleted, and a row per proposal
+(`INSERT OR IGNORE` by map and key, so a job delivered again changes nothing), its state decided
+in the batch (BALANCE_STATE): `no` when its key is in `topic_balance_dismissed` or a person
+dismissed a split of its path (DISMISSED_SPLIT), `waiting` while a split of one of its paths is
+open (OPEN_SPLIT, of any map), a draft is under a path it would split, or a merge of one is not
+done (`topic_merges`), `once` when the map before did not make it (its key, and a split's every
+part at MATCH), else `proposed`, which the prepared decisions' cron picks up (the newest map's).
+Decided from the read before the batch instead, a dismissal or a split landing between them
+would be proposed anyway. A dismissal (POST /api/topics/balance/dismiss) is one batch: its key
+kept for good and its rows `no`; keeping the key alone would leave a row proposed before it
+proposed. A balance that fails writes nothing and is logged; the next map's proposals are then
+`once` again (a failure is never a no). The cron writes no file of a proposal. Model:
+[TopicBalance.tla](models/TopicBalance.tla) (three maps' balances of one proposal, at once or in
+any order, a job delivered again, a dismissal, a split of its paths opening and closing; `Broken`
+configurations: dismissed and open each decided from the read, a dismissal that leaves the rows,
+and a proposal proposed on first sight).
+
 **Topic merges.** none → open → deleted → done, or open or deleted and left half done → done
 when the merge is asked again (`topic_merges`, src/topicsapi.js `mergeAcross`). A merge of a topic
 into one beside it in another team's knowledge base is two writes, each from the blob it read:

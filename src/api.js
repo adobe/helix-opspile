@@ -112,8 +112,8 @@ import { uncountedTopics } from './areas.js';
 import { orgStacksOf } from './orgstacks.js';
 import { customerStanding, setMark } from './standing.js';
 import {
-  changeArea, mergeArea, moveArea, proposedPage, rebuildPage, rebuildTopics, topicsPage,
-  transferArea, trendsApi,
+  changeArea, dismissBalanceApi, mergeArea, moveArea, proposedPage, rebuildPage, rebuildTopics,
+  topicsPage, transferArea, trendsApi,
 } from './topicsapi.js';
 import { decideProposal } from './topicdecisions.js';
 import { techInfo } from './techinfo.js';
@@ -1627,6 +1627,16 @@ async function route(request, env, url, {
     return request.method === 'POST'
       ? decideProposal(env, me, await request.json().catch(() => ({})))
       : json({ error: 'POST' }, 405);
+  }
+  // A balance proposal dismissed (src/topicbalance.js), by who may change areas.
+  if (url.pathname === '/api/topics/balance/dismiss') {
+    if (!internal(env, me)) {
+      return json({ error: 'the topic map is for Adobe\'s people' }, 403);
+    }
+    if (request.method !== 'POST') {
+      return json({ error: 'POST' }, 405);
+    }
+    return dismissBalanceApi(env, me, await request.json().catch(() => ({})));
   }
   // What a Rebuild does now, and the last reconcile (src/topicrebuild.js): what the page follows
   // while one is under way, without the whole map.

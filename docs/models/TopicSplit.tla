@@ -6,6 +6,9 @@
    `split`, the file created only where there is none) and `reconcileMap` (the deletion of the
    candidates of the maps before the previous one). docs/STATE-MACHINES.md, "Topic splits";
    docs/models/README.md runs it. TopicDrafts.tla checks the writer and the removal themselves.
+   Which paths a map splits (the balance's pressure moves the thresholds, src/topicbalance.js
+   `leanOf`) is not modelled: every map splits T. The balance's batch after the split's writes
+   only `topic_balance` (TopicBalance.tla).
 
    One topic T. Each map m splits it again, and its part is a path of its own (`file[m]`): the
    worst case, a split of other parts than the last one's (another number of parts), which no
@@ -61,7 +64,7 @@
    (800 k states, ten seconds with one worker, four with `-workers auto`).
 
    Code (compared with this model; `npm run models -- --stamp TopicSplit` after comparing again):
-     src/topicsplit.js splitMap e877444e
+     src/topicsplit.js splitMap 068944ae
      src/topicsplit.js OPEN_SPLIT f9634690
      src/topicsplit.js DISMISSED_SPLIT 1d1f060e
      src/topicdrafts.js writeDrafts f638c8b7

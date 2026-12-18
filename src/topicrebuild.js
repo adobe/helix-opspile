@@ -31,6 +31,7 @@ import {
 } from './topicmap.js';
 import { reconcileAfter } from './topicdrafts.js';
 import { recordSplit, splitStored } from './topicsplit.js';
+import { balanceMap, leanOf } from './topicbalance.js';
 
 /**
  * A Rebuild asked for is open this long at most: the queue's fifteen minutes of a job, and its
@@ -191,14 +192,17 @@ const unsplit = (error) => `the split did not run: ${error}`;
 
 /**
  * Queue job `{ topicsplit: map, rebuild? }`: map `map`'s split (src/topicsplit.js splitStored),
- * then Rebuild `rebuild` ended with what came of it. A map split already (the job delivered
- * again after it was done) is not split again. `{ map, split?, skipped?, error? }`.
+ * with the balance's pressure and proposals (src/topicbalance.js), then Rebuild `rebuild` ended
+ * with what came of it. A map split already (the job delivered again after it was done) is not
+ * split again. `{ map, split?, skipped?, error? }`.
  */
 export async function runSplit(env, map, rebuild = null) {
   const row = await env.DB.prepare('SELECT report FROM topic_reconciles WHERE map = ?').bind(map)
     .first();
   const done = parse(row?.report)?.split;
-  const res = done ? { map, skipped: 'split', split: done } : await splitStored(env, map);
+  // The balance's pressure moves the split's thresholds, and its proposals follow the split.
+  const res = done ? { map, skipped: 'split', split: done }
+    : await splitStored(env, map, new Date(), { lean: leanOf, balance: balanceMap });
   const error = res.error || res.split?.error || null;
   if (rebuild) {
     await end(env, rebuild, error ? unsplit(error) : null);
