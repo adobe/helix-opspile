@@ -287,13 +287,15 @@ export async function proposedPage(env, me) {
 
 /**
  * POST /api/topics/balance/dismiss `{ key }`: a balance proposal dismissed (src/topicbalance.js
- * `dismissBalance`), for whoever may change areas: no map proposes it again.
+ * `dismissBalance`), for who may change the areas of every team with a file of its paths: no
+ * map proposes it again.
  */
 export async function dismissBalanceApi(env, me, body) {
-  if (!(await areaTeams(env, me)).length) {
+  const teams = await areaTeams(env, me);
+  if (!teams.length) {
     return json({ error: 'the admin team and team managers decide the taxonomy\'s proposals' }, 403);
   }
-  const got = await dismissBalance(env, body?.key, me.email || me.name || 'someone');
+  const got = await dismissBalance(env, body?.key, me.email || me.name || 'someone', teams);
   return got.error ? json({ error: got.error }, got.status) : json(got);
 }
 
