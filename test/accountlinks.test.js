@@ -11,7 +11,6 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
@@ -21,7 +20,7 @@ import { render } from '../src/channels.js';
 import {
   getIdentity, graphName, isHostAdmin, toAuthor,
 } from '../src/lookup.js';
-import { d1 } from './d1.js';
+import { d1, migration } from './d1.js';
 import { fakeBucket, quiet } from './fakes.js';
 
 // Made-up people, accounts, ids, domains and messages only.
@@ -374,7 +373,7 @@ describe('the host tenant\'s admin accounts', () => {
     // A guest of the tenant with such an address stays a customer's.
     db.prepare(`INSERT INTO identities (source, tenant, user_id, kind, name, email, fetched_at, guest)
       VALUES ('teams', 'T', 'u-eve', 'person', 'Eve', 'owner_eve@customer.example', ?, 1)`).run(AT);
-    const sql = readFileSync(new URL('../migrations/0097_host_admins.sql', import.meta.url), 'utf8');
+    const sql = migration('host_admins');
     db.exec(sql.slice(0, sql.indexOf('ALTER TABLE')));
     assert.deepEqual(e.DB.rows("SELECT user_id, staff FROM identities WHERE user_id IN ('u-owner', 'u-eve') ORDER BY user_id"), [
       { user_id: 'u-eve', staff: null }, { user_id: 'u-owner', staff: 1 },

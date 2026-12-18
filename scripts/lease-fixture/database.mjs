@@ -11,8 +11,9 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { listMigrations } from '../migrationfiles.mjs';
 
 /** A temporary *local* D1 with the inbox schema; no production binding, model or credentials. */
 export async function fixtureConfig(dir, base) {
@@ -34,7 +35,7 @@ export async function fixtureConfig(dir, base) {
   const args = ['--local', '--config', path, '--persist-to', dir];
   const wrangler = resolve('node_modules/.bin/wrangler');
   // Apply the production SQL in order, on an empty local database, in one CLI invocation.
-  const migrations = (await readdir('migrations')).filter((f) => f.endsWith('.sql')).sort();
+  const migrations = listMigrations('migrations');
   const sql = await Promise.all(migrations.map((f) => readFile(join('migrations', f), 'utf8')));
   sql.push(await readFile('scripts/lease-fixture/seed.sql', 'utf8'));
   const seed = join(dir, 'seed.sql');

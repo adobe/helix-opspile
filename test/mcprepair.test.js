@@ -11,7 +11,6 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { CodemodeSandbox } from '@earendil-works/pi-codemode';
@@ -22,7 +21,7 @@ import { createRegistry, Harness, MemoryStorage } from '@earendil-works/pi-durab
 import { GLOBAL_SERVERS, globalGuide, repairs } from '../src/agent/globals.js';
 import { codemodeExtension, mcpExtensions, mcpTools } from '../src/agent/mcp.js';
 import { repairArguments, signature } from '../src/agent/mcprepair.js';
-import { d1 } from './d1.js';
+import { d1, migration } from './d1.js';
 import { quiet } from './fakes.js';
 
 // Tools shaped as FluffyJaws declares them (their schemas, shortened); made-up arguments only.
@@ -175,7 +174,7 @@ describe('FluffyJaws for every team', () => {
       ('fluffyjaws', 'team', 'helix', 1, 'Ada', '2026-11-18T00:00:00Z'),
       ('fluffyjaws', 'channel', 'C1', 0, 'Bo', '2026-11-21T00:00:00Z'),
       ('github', 'team', 'core', 0, 'Cy', '2026-11-22T00:00:00Z')`);
-    DB.sqlite.exec(readFileSync(new URL('../migrations/0131_fluffyjaws_for_every_team.sql', import.meta.url), 'utf8'));
+    DB.sqlite.exec(migration('fluffyjaws_for_every_team'));
     const rows = DB.sqlite.prepare(`SELECT server, scope, target, enabled, changed_by
       FROM mcp_global_switches ORDER BY server, scope, target`).all().map((r) => ({ ...r }));
     assert.deepEqual(rows, [

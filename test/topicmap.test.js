@@ -23,7 +23,7 @@ import {
 import { claimTry } from '../src/crontries.js';
 import { factWeights } from '../src/factweights.js';
 import { threadVectorId } from '../src/vectors.js';
-import { d1 } from './d1.js';
+import { d1, migration } from './d1.js';
 import {
   ASK_MS, askRebuild, consumeTopics, endStaleRebuilds, rebuildState, reconcileThenSplit,
   runRebuild, runSplit, TURN_GRACE_MS,
@@ -278,8 +278,7 @@ describe('the tech stack after the product census (migration 0056)', () => {
     before.sqlite.exec(`UPDATE tech_stack SET description = 'our own words' WHERE tech = 'rum';
       UPDATE tech_stack SET description = 'Adobe Analytics, Web SDK or Experience Platform data collection',
         name = 'Analytics' WHERE tech = 'analytics';`);
-    const { readFileSync } = await import('node:fs');
-    const sql = readFileSync(new URL('../migrations/0056_tech_census.sql', import.meta.url), 'utf8')
+    const sql = migration('tech_census')
       .replace(/^ALTER TABLE.*$/m, '');
     before.sqlite.exec(sql);
     const get = (tech) => before.sqlite.prepare('SELECT name, description FROM tech_stack WHERE tech = ?').get(tech);
@@ -310,8 +309,7 @@ describe('the AEM Sidekick and Document Authoring (migration 0061)', () => {
     before.sqlite.exec(`DELETE FROM tech_stack WHERE tech = 'sidekick';
       UPDATE tech_stack SET aliases = 'our own' WHERE tech = 'eds';
       UPDATE tech_stack SET description = 'our own words' WHERE tech = 'da';`);
-    const { readFileSync } = await import('node:fs');
-    before.sqlite.exec(readFileSync(new URL('../migrations/0061_sidekick.sql', import.meta.url), 'utf8'));
+    before.sqlite.exec(migration('sidekick'));
     const get = (tech) => before.sqlite.prepare('SELECT aliases, description FROM tech_stack WHERE tech = ?').get(tech);
     assert.equal(get('eds').aliases, 'our own');
     assert.equal(get('da').description, 'our own words');

@@ -11,7 +11,6 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
@@ -29,7 +28,7 @@ import { build } from '../scripts/computer-images.mjs';
 import { appReaction, postAsApp, reactAsApp } from '../src/agent/posting.js';
 import { agentToolsExtension, opspileExtension, replyGuide } from '../src/agent/tools.js';
 import { kbAdmin } from '../src/kbadmin.js';
-import { d1 } from './d1.js';
+import { d1, migration } from './d1.js';
 import { fakeBucket, quiet } from './fakes.js';
 import { render } from '../src/channels.js';
 import { imagesUnbuilt } from './images-installed.js';
@@ -199,7 +198,7 @@ describe('agent tools', () => {
     const e = env();
     const slack = target(SLACK, 'slack', 'C1');
     // What migration 0102 does, for the teams of this database (made after its migrations).
-    e.DB.sqlite.exec(readFileSync(new URL('../migrations/0102_org_threads.sql', import.meta.url), 'utf8'));
+    e.DB.sqlite.exec(migration('org_threads'));
     assert.deepEqual(e.DB.sqlite.prepare(`SELECT target FROM agent_tool_switches
       WHERE tool = 'org_threads' AND scope = 'team' AND enabled = 1 ORDER BY target`).all()
       .map((r) => r.target), ['admin', 'edge', 'helix']);

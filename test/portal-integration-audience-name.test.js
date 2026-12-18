@@ -11,19 +11,13 @@
  */
 
 import assert from 'node:assert/strict';
-import {
-  mkdtempSync, readdirSync, copyFileSync, readFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { describe, it } from 'node:test';
 import { consume } from '../src/normalizer.js';
 import { deliver } from '../src/portal/events.js';
 import { resetIdentityCache } from '../src/portal/integration-identity.js';
 import { receive } from '../src/portalsource.js';
 import { quiet } from './fakes.js';
-import { d1, PORTAL } from './d1.js';
+import { d1, migration, PORTAL } from './d1.js';
 import {
   ADA, BO, MANAGER, ORG, OTHER_ORG, setup, viewer, world,
 } from './integration-world.js';
@@ -192,10 +186,7 @@ describe('the customer an integration channel is grouped under in the inbox', ()
 
 describe('portal migration 0010', () => {
   it('seeds the name of existing channels from what their tenants\' requests recorded', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'portal-migrations-'));
-    const files = readdirSync(PORTAL).filter((f) => f.endsWith('.sql')).sort();
-    files.filter((f) => f < '0010').forEach((f) => copyFileSync(new URL(f, PORTAL), join(dir, f)));
-    const db = d1({ migrations: pathToFileURL(`${dir}/`) });
+    const db = d1({ migrations: PORTAL, before: 'audience_name' });
     db.sqlite.exec(`INSERT INTO integration_hosts (id, service_id, issuer, jwks, scopes)
         VALUES ('panel', 'panel.access', 'panel', '{"keys":[]}', '[]');
       INSERT INTO integration_customers (host, tenant, customer, name) VALUES
@@ -203,7 +194,7 @@ describe('portal migration 0010', () => {
       INSERT INTO integration_requests (host, tenant, subject, org_name, requested_at, seen_at) VALUES
         ('panel', 'T1@AdobeOrg', 'a', 'Older Name', 1, 1), ('panel', 'T1@AdobeOrg', 'b', 'One Corp', 2, 2),
         ('panel', 'T1@AdobeOrg', 'c', NULL, 3, 3)`);
-    db.sqlite.exec(readFileSync(new URL('0010_audience_name.sql', PORTAL), 'utf8'));
+    db.sqlite.exec(migration('audience_name', PORTAL));
     assert.deepEqual(db.rows('SELECT customer, org_name FROM integration_customers ORDER BY customer'), [
       { customer: 'one', org_name: 'One Corp' }, { customer: 'two', org_name: null },
     ]);

@@ -24,6 +24,27 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      # No migration production ran is renamed or changed, and a new one that sorts before the
+      # base's newer ones shares no table with them (README, "Migrations"). The base is what
+      # production has run before this: the first parent of a pull request's merge with its
+      # branch, or of a queue entry's (main, or the entry ahead of it); for a push to main, the
+      # commit before it.
+      - name: Migrations against the base
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [[ ! $BEFORE =~ ^[0-9a-f]{40}$ ]] || [[ $BEFORE =~ ^0+$ ]]; then
+              echo "::error::no commit before this push to check the migrations against"
+              exit 1
+            fi
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+            base=$BEFORE
+          else
+            git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+            base=$(git rev-parse "$GITHUB_SHA^1")
+          fi
+          npm run migration -- --check "$base"
       # The models' configurations are checked by the models job, on a runner of its own; here
       # only what is quick of them (their code's fingerprints, that each has its configurations).
       - run: npm test
