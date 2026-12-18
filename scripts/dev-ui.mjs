@@ -150,7 +150,7 @@ import {
   areaFile, compileAreas, isArea, isTopicId, TOPIC_ROWS, typeOf, withAreaFields,
 } from '../src/areas.js';
 import {
-  mergeArea, moveArea, proposedPage, topicsPage, transferArea, withTree,
+  dismissBalanceApi, mergeArea, moveArea, proposedPage, topicsPage, transferArea, withTree,
 } from '../src/topicsapi.js';
 import { techInfo } from '../src/techinfo.js';
 import { teamDirectory, teamProfile } from '../src/teamprofile.js';
@@ -2401,16 +2401,19 @@ async function suggestNow(q) {
 /**
  * The agent's prepared changes of the preview's catalog proposals (TOPIC_PREPARED), by their key
  * (src/topicpage.js `decisionKey`: `<kind>:<map>:<cluster>`, the cluster 910 + its index, as
- * dev-ui-topics.mjs writes them).
+ * dev-ui-topics.mjs writes them), and of its balance proposals, by theirs.
  */
 async function previewPrepared(env) {
   const out = new Map();
   for (const [i, prepared] of TOPIC_PREPARED) {
+    // A balance proposal's by its key, the same every map; a catalog proposal's by its cluster.
     // eslint-disable-next-line no-await-in-loop
-    const c = await env.DB.prepare(`SELECT kind, map, cluster FROM topic_candidates
-      WHERE kind IN ('feature', 'product') AND state = 'proposed' AND cluster = ?
-      ORDER BY map DESC LIMIT 1`).bind(910 + i).first();
-    if (c) {
+    const c = typeof i === 'string' ? null : await env.DB.prepare(`SELECT kind, map, cluster
+      FROM topic_candidates WHERE kind IN ('feature', 'product') AND state = 'proposed'
+        AND cluster = ? ORDER BY map DESC LIMIT 1`).bind(910 + i).first();
+    if (typeof i === 'string') {
+      out.set(i, prepared);
+    } else if (c) {
       out.set(`${c.kind}:${c.map}:${c.cluster}`, prepared);
     }
   }
@@ -3022,6 +3025,12 @@ async function api(req, res, url) {
     // A prepared change applied or dismissed in the preview is no proposal any more.
     const features = (body.features || []).filter((f) => !decidedKeys.has(f.key));
     return json(res, { ...body, features }, r.status);
+  }
+  // A balance proposal dismissed (src/topicsapi.js dismissBalanceApi), as Dana: kept, so the
+  // preview's map proposes it no more.
+  if (url.pathname === '/api/topics/balance/dismiss' && req.method === 'POST') {
+    const r = await dismissBalanceApi(adminApi.env, topicsViewer(), await readJson(req));
+    return json(res, await r.json(), r.status);
   }
   // A prepared change applied or dismissed (the prepared-decisions PR's endpoint), in the preview
   // only noted: the catalog is not written.

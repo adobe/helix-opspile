@@ -451,6 +451,16 @@ globalThis.TopicNew = (() => {
       <button type="button" data-new-decide="dismiss" data-key="${esc(key)}" data-at="${esc(p.at || '')}"${wait}>Dismiss</button>`;
   }
 
+  /** Why the balance engine proposes it (src/topicbalance.js `why`), as the page says it. */
+  const BALANCE_WHY = {
+    size: 'too big for its level',
+    spread: 'its threads are spread out',
+    'few topics': 'its level has few topics',
+    answers: 'Clef answers them alike',
+    shared: 'Clef puts the smaller\'s threads in both',
+    centre: 'their threads read alike',
+  };
+
   /** A number of evenness (src/topicbalance.js), as short as it says enough. */
   const num = (v) => (typeof v === 'number' ? String(Math.round(v * 100) / 100) : '?');
 
@@ -473,10 +483,15 @@ globalThis.TopicNew = (() => {
     const counts = b.threads !== undefined ? `${plural(Number(b.threads) || 0, 'thread')}, ${plural(Number(b.customers) || 0, 'customer')}` : '';
     const from = (Array.isArray(b.from) ? b.from : [b.from]).filter(Boolean);
     const parts = (b.parts || []).map((p) => partName(p, ctx)).filter(Boolean);
+    const n = (b.parts || []).length;
+    const pieces = parts.length ? `: ${parts.join(', ')}` : ` ${n > 1 ? `${n} parts` : 'parts'}`;
     const change = b.kind === 'merge'
       ? `Merge ${and((from.length ? from : [b.path]).map((p) => ctx.nameOf(p) || p))} into ${ctx.nameOf(b.into) || b.into || ''}`
-      : `Split ${name} into ${parts.length ? parts.join(', ') : 'parts'}${b.kind === 'split-area' ? ', areas of their own' : ''}`;
-    const title = b.kind === 'merge' ? `${name}, too small beside the others` : `${name}, too big for its level`;
+      : `Split ${name}${b.kind === 'split-area' ? ', making areas beside it,' : ''} into${pieces}`;
+    const why = (Array.isArray(b.why) ? b.why : [b.why]).filter((w) => typeof w === 'string' && w)
+      .map((w) => BALANCE_WHY[w] || w);
+    // What it is about; why it is proposed is said under it (`why`).
+    const title = b.kind === 'merge' ? `${name} and ${plural(from.length, 'topic')} beside it` : name;
     const dismiss = ctx.mayChange && !ctx.readonly
       ? `<button type="button" data-new-balance-dismiss="${esc(b.key)}"${ctx.busy === b.key ? ' disabled' : ''} title="It is proposed no more">Dismiss</button>` : '';
     // A merge the page does itself (its Merge, of each topic that goes), once it is a decision.
@@ -484,13 +499,16 @@ globalThis.TopicNew = (() => {
     const merges = b.kind === 'merge' && decision.state === 'ready' && into.into
       ? (Array.isArray(into.from) ? into.from : [into.from]).filter(Boolean)
         .map((f) => mergeOf({ from: f, into: into.into }, ctx).button).join('') : '';
-    const ask = ctx.readonly || merges ? '' : askAgent({ teams: ctx.teamsOf ? ctx.teamsOf(b.path) : [], name }, b.key, decision.prepared, ctx);
+    // The agent of the team that prepared it, else of the knowledge bases of its path.
+    const by = String(decision.prepared?.by || '').replace(/^agent:/, '');
+    const teams = [...new Set([...(by ? [by] : []), ...(ctx.teamsOf ? ctx.teamsOf(b.path) : [])])];
+    const ask = ctx.readonly || merges ? '' : askAgent({ teams, name }, b.key, decision.prepared, ctx);
     return {
       title,
       counts,
       head: `<span class="dot" data-type="topic"></span><b>${esc(title)}</b>${counts ? ` <span class="sub">${esc(counts)}</span>` : ''}`,
       change,
-      body: `${evenness(b, ctx)}${typeof b.why === 'string' && b.why ? `<p class="sub facts">${esc(b.why)}</p>` : ''}`,
+      body: `${why.length ? `<p class="sub facts">${esc(why.join(', '))}</p>` : ''}${evenness(b, ctx)}`,
       acts: merges || dismiss || ask ? `<div class="acts">${merges}${ask}${dismiss}</div>` : '',
     };
   }

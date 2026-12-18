@@ -2156,7 +2156,9 @@ function wire() {
       const key = askingNew.dataset.newAsk;
       const f = (state.proposed?.features || []).find((x) => x.key === key);
       const b = !f && (state.proposed?.balance || []).find((x) => x.key === key);
-      const teams = b ? treeList().find((a) => a.id === b.path)?.teams || [] : null;
+      // The team whose agent prepared it first, then the knowledge bases of its path.
+      const by = String(b?.decision?.prepared?.by || '').replace(/^agent:/, '');
+      const teams = b ? [...new Set([...(by ? [by] : []), ...(treeList().find((a) => a.id === b.path)?.teams || [])])] : null;
       const base = f ? featureAgent(f) : b && featureAgent({ teams, name: b.name || b.path });
       if (base) {
         KbChat.show(base);

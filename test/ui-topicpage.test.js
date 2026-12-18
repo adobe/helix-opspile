@@ -452,6 +452,7 @@ describe('New and proposed (ui/topicnew.js)', () => {
   });
 
   it('shows a balance proposal\'s evenness, its Merge of each topic that goes, and its Dismiss', () => {
+    const wait = (waiting) => ({ state: 'gathering', waiting, prepared: null });
     const prepared = {
       at: '2026-12-18T09:00:00Z', by: 'agent:edge', summary: 'Two small topics beside a third.', change: { kind: 'merge', from: ['cdn/a', 'cdn/b'], into: 'cdn/c' },
     };
@@ -494,6 +495,32 @@ describe('New and proposed (ui/topicnew.js)', () => {
     assert.match(later, /<span class="chip wait">needs one more map<\/span>/);
     assert.doesNotMatch(later, /data-new-merge/);
     assert.doesNotMatch(later, /balance:x/);
+    // A split as the engine has it (its parts counted, not named, its reasons ids), and its
+    // agent the one that prepared it, before the knowledge bases of its path.
+    const split = {
+      key: 'balance:split:cdn', kind: 'split', level: '', path: 'cdn', name: 'CDN', parts: [{ threads: 9, customers: 3 }, { threads: 7, customers: 2 }], why: ['size'], state: 'proposed', decision: wait('agent is preparing it'),
+    };
+    const asked = [];
+    const html2 = TopicNew.render(ctx({ ...data, balance: [split] }, {
+      mayChange: true,
+      teamsOf: () => ['admin'],
+      agentFor: (x) => {
+        asked.push(x.teams);
+        return { name: x.teams[0], write: true };
+      },
+    }));
+    assert.match(html2, /<p class="change">Split CDN into 2 parts<\/p>/);
+    assert.match(html2, /<p class="sub facts">too big for its level<\/p>/);
+    assert.deepEqual(asked, [['admin']]);
+    TopicNew.render(ctx({ ...data, balance: [{ ...split, decision: { state: 'ready', waiting: null, prepared: { ...prepared, change: { kind: 'split', path: 'cdn', parts: ['p1', 'p2'] } } } }] }, {
+      mayChange: true,
+      teamsOf: () => ['admin'],
+      agentFor: (x) => {
+        asked.push(x.teams);
+        return { name: x.teams[0], write: true };
+      },
+    }));
+    assert.deepEqual(asked[1], ['edge', 'admin']);
   });
 
   it('shows Manage while the areas\' form is open, from whatever tab was kept', () => {

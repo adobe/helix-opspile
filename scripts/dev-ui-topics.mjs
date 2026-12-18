@@ -724,6 +724,37 @@ export function seedTopicTree(DB, { answers = [], page = {}, now = Date.now() } 
         );
     }
   });
+  // The balance engine's proposals of the map (src/topicbalance.js): its run, and its rows.
+  if (page.balance) {
+    db.prepare('INSERT OR REPLACE INTO topic_balance_runs (map, at, proposals) VALUES (?, ?, ?)')
+      .run(row.id, at, page.balance.length);
+    for (const [key, kind, level, path, into, from, parts, threads, customers, state, before, after,
+      why] of page.balance) {
+      db.prepare(`INSERT OR REPLACE INTO topic_balance (map, key, kind, level, depth, path,
+          into_path, from_paths, parts, threads, customers, siblings, target, pressure, score,
+          before, after, why, state, found_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 12, 1, 0.8, ?, ?, ?, ?, ?)`)
+        .run(
+          row.id,
+          key,
+          kind,
+          level,
+          level ? level.split('/').length + 1 : 1,
+          path,
+          into,
+          from ? JSON.stringify(from) : null,
+          parts ? JSON.stringify(parts.map((n) => ({ threads: n, customers: 3, keys: [] }))) : null,
+          threads,
+          customers,
+          before.n,
+          JSON.stringify(before),
+          JSON.stringify(after),
+          JSON.stringify(why),
+          state,
+          at,
+        );
+    }
+  }
   // The clusters the reconcile matched with a file: what an old address of one is read as.
   for (const [cluster, path] of page.matched || []) {
     db.prepare(`INSERT OR REPLACE INTO topic_matches (map, cluster, path, by, score)

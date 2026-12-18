@@ -698,6 +698,26 @@ export const TOPIC_PAGE = {
     cluster: 'CDN purge and stale cache',
     at: '2026-12-16T15:20:00.000Z',
   },
+  // The balance engine's proposals of the map (src/topicbalance.js, `topic_balance`): a split of
+  // CDN, the biggest area, in two (`proposed`, prepared in TOPIC_PREPARED: ready), and a merge of
+  // two small CDN drafts into a confirmed topic beside them, found in this map only (`once`).
+  // `[key, kind, level, path, into, from, parts (threads each), threads, customers, state,
+  // before, after, why]`, the evenness `{ n, cv, gini, cost }` of its level.
+  balance: [
+    ['balance:split:cdn', 'split', '', 'cdn', null, null, [18, 14], 32, 11, 'proposed',
+      {
+        n: 15, cv: 1.12, gini: 0.48, cost: 4.2,
+      }, {
+        n: 16, cv: 0.86, gini: 0.39, cost: 3.1,
+      }, ['size']],
+    ['balance:merge:cdn/edge-rules+cdn/image-delivery+cdn/origin-timeouts', 'merge', 'cdn', 'cdn/image-delivery',
+      'cdn/image-delivery', ['cdn/edge-rules', 'cdn/origin-timeouts'], null, 16, 7, 'once',
+      {
+        n: 7, cv: 0.71, gini: 0.33, cost: 2.4,
+      }, {
+        n: 5, cv: 0.42, gini: 0.21, cost: 1.6,
+      }, ['centre']],
+  ],
   // A team's compile that changed what Clef is asked, weeks ago: the catalog's, then the areas'.
   changes: [['edge', 8, 'a', 'x'], ['edge', 5, 'b', 'x'], ['admin', 9, 'c', 'y'], ['admin', 3, 'c', 'z']],
 };
@@ -707,11 +727,21 @@ export const TOPIC_PAGE = {
  * the prepared-decisions cron fills in production), by the index of TOPIC_PAGE.features: the part
  * of Managed CDN, prepared as a Feature of its own, so the Review tab shows a ready catalog
  * decision with its summary, Apply and Dismiss; the cluster about Adaptive forms has none, so it
- * gathers data ("agent is preparing it"). Beside them in Review: the drafts and merges, ready
+ * gathers data ("agent is preparing it"). An entry of a key (`balance:…`) is the balance
+ * engine's (TOPIC_PAGE.balance): its split of CDN, prepared, is ready with its Dismiss; its merge
+ * of one map only gathers data. Beside them in Review: the drafts and merges, ready
  * without a prepared change, and gathering, the purge topic's split (a part still to be written)
  * and Origin timeouts (its agent's review under way).
  */
 export const TOPIC_PREPARED = [
+  // The balance engine's split of Caching and delivery (TOPIC_PAGE.balance), prepared: ready.
+  ['balance:split:cdn', {
+    at: '2026-12-17T08:30:00.000Z',
+    by: 'agent:edge',
+    summary: 'Caching and delivery holds most of the threads of its level. Its threads fall into two groups that read apart: how the CDN caches, and how it routes requests.',
+    change: { kind: 'split', path: 'cdn', parts: ['Caching', 'Routing and redirects'] },
+    commit: null,
+  }],
   [0, {
     at: '2026-12-17T08:00:00.000Z',
     by: 'agent:platform',
