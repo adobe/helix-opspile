@@ -2820,7 +2820,7 @@ and an unchanged thread is never labeled twice):
   Delivery (753 threads of 26 weeks, 885 in the map) splits in two both weeks, its delivery and
   operations (CDN, code, sign-in) and the building of sites (front end, authoring, SEO). No area
   splits in four, and three parts are rare: at SAME the seeds agree on two.
-  **Balance** (src/topicbalance.js, migration 0172; docs/TOPIC-TAXONOMY.md, "Balance";
+  **Balance** (src/topicbalance.js, migration 0174; docs/TOPIC-TAXONOMY.md, "Balance";
   docs/STATE-MACHINES.md, "Topic balance"): after the split's batch, in its job, each level of the
   tree (the areas, an area's topics, a topic's parts) is weighed against OPTIMUM (12) items of
   even size: a target of the parent's threads over twelve, a pressure (n - 12) / (n + 12) that
