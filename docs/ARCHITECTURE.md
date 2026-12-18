@@ -5889,6 +5889,36 @@ there (no account, no sign-up, nothing submitted past the gate). The
 bridge is an `ExecutionEnv` for pi-durable whose `exec` is `workspace.runtime.exec`; pi's file
 tools are not installed, so the rest of the environment answers `not_supported`.
 
+The tool is pi's `bash` with three changes (`src/agent/bashtool.js`) that the harness
+leaderboard's trajectories argue for ([Oppi](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har),
+Hugging Face's Pi plugin built from them):
+
+- **A default timeout** of 300 seconds (`BASH_TIMEOUT`), which the description names. pi's has
+  none, so a command that hung (a curl without `--max-time`, a page that never loads) held the
+  turn. A command the kernel stopped at it fails with what it printed and says the time was the
+  default and how to ask for more (`timeout`).
+- **Both ends of a long output.** pi keeps the last 50 KB or 2000 lines, so the first error, a
+  curl's headers or a document's start were gone. Past that bound the model is shown the first
+  third of it from the beginning and the rest from the end, with a line between them that says
+  how many lines and KB were left out and the file that has all of it. Where the Workspace cut a
+  stream to its end (past 64 KB or 2000 lines) and saved it, the computer reads the stream's
+  beginning from that file (`headOf`, a ranged read of a third of the bound) and gives it with
+  what lies between as an omission (pi's `skipped`); only to a caller that keeps all of its
+  output (no `window`), as pi's own bash, which keeps the end, would drop it. A script gets the
+  same text as its `output`.
+- **Other harnesses' names** for the arguments: `cmd` and `script` for `command`,
+  `timeoutSeconds`, `timeout_seconds`, `timeoutMs` and `timeout_ms` for `timeout`. A call without
+  a command fails with what the tool takes and what the call gave, by name.
+
+They came in the prompt experiment's window (2026-12-09 to 12-23, "A short prompt"), in both arms
+alike: the tool's description is the same in both, and so is what it answers.
+
+What else the post found is in place already or does not apply: `view_image` and `read_file`
+name the file before its picture; pi-ai drops only another model's thinking from the history;
+the tool's errors say why (an exit code, the timeout). The post's "leave background processes
+alive on a timeout" is not done: the kernel's timeout ends the command's whole process group, as
+it did for a call that gave one, and the agents start no servers for anything to check later.
+
 `/workspace/uploads` is read-only and holds the files attached to the thread's messages
 (`src/threadfiles.js`). Every file is copied to the `FILES` bucket, under
 `<thread>/<sha256 of the file's id>`, by a queue job when its message arrives, or at the latest

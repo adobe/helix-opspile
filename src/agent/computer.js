@@ -13,7 +13,7 @@
 import {
   err, ExecutionError, FileError, ok,
 } from '@earendil-works/pi-durable/env';
-import { within } from './fit.js';
+import { linesOf, within } from './fit.js';
 import { timedOut } from './kernel.js';
 
 /**
@@ -58,6 +58,48 @@ async function spillOf(ws, output, spill) {
     console.log(JSON.stringify({ route: 'agent', computer: 'spill', error: String(e.message || e).slice(0, 200) }));
     return undefined;
   }
+}
+
+/**
+ * The beginning of a stream the Workspace cut to its end (`saved`, its TruncatedOutput), from
+ * the file it saved it in: whole lines, at most a third of the tool's bound (`spill`), and none
+ * of those it kept (`firstLine`). '' when there is none, or the file cannot be read.
+ */
+async function headOf(ws, saved, spill) {
+  const before = Math.max(0, (saved.firstLine || 1) - 1);
+  if (!before) {
+    return '';
+  }
+  try {
+    const read = await ws.fs.readFile(saved.path, {
+      encoding: 'utf8',
+      byteLength: Math.floor(((spill && spill.afterBytes) || 48 * 1024) / 3),
+    });
+    const lines = linesOf(String(read)).slice(0, before);
+    const whole = lines.filter((l) => l.endsWith('\n'));
+    // A first line longer than all of it: its start, without a character cut in two.
+    return (whole.length ? whole.join('') : (lines[0] || '')).replace(/\uFFFD+$/, '');
+  } catch (e) {
+    console.log(JSON.stringify({ route: 'agent', computer: 'head', error: String(e.message || e).slice(0, 200) }));
+    return '';
+  }
+}
+
+/** Newlines in `text`. */
+const newlinesOf = (text) => text.split('\n').length - 1;
+
+/**
+ * What lies between `head` and `tail` of a stream the Workspace saved (`saved`), as pi's
+ * ShellOutputSkip counts it: its bytes and newlines, whole lines unless the head is a line's
+ * start.
+ */
+function skipOf(saved, head, tail) {
+  const enc = new TextEncoder();
+  return {
+    bytes: Math.max(0, saved.totalBytes - enc.encode(head).length - enc.encode(tail).length),
+    newlines: Math.max(0, (saved.firstLine || 1) - 1 - newlinesOf(head)),
+    endsWithNewline: true,
+  };
 }
 
 /**
@@ -114,14 +156,23 @@ export function computerEnv(workspace, { id = 'computer' } = {}) {
       } catch (e) {
         return err(new ExecutionError('unknown', `the computer failed: ${e.message}`));
       }
-      // The whole output at the end of a run, stdout first; the window is the tool's.
-      const info = (stream) => ({ stream });
-      if (result.stdout && options.onOutput) {
-        options.onOutput(result.stdout, context, info('stdout'));
-      }
-      if (result.stderr && options.onOutput) {
-        options.onOutput(result.stderr, context, info('stderr'));
-      }
+      // The whole output at the end of a run, stdout first; the window is the tool's. A stream
+      // the Workspace cut to its end comes with its beginning (`headOf`), and what lies between
+      // as an omission, so the tool can show both ends (src/agent/bashtool.js): only to a caller
+      // that keeps all it is given (no `window`); one that keeps the end would drop it anyway.
+      const cut = (!options.window && result.truncated) || {};
+      const streams = ['stdout', 'stderr'].filter((stream) => result[stream] && options.onOutput);
+      const heads = await Promise.all(streams.map((stream) => (cut[stream]
+        ? headOf(ws, cut[stream], options.spill) : '')));
+      streams.forEach((stream, i) => {
+        const tail = result[stream];
+        if (heads[i]) {
+          options.onOutput(heads[i], context, { stream });
+          options.onOutput(tail, context, { stream, skipped: skipOf(cut[stream], heads[i], tail) });
+        } else {
+          options.onOutput(tail, context, { stream });
+        }
+      });
       // The shell's answer to a run it stopped at `timeoutMs`.
       const seconds = (Date.now() - started) / 1000;
       if (options.timeout && timedOut(result.exitCode, seconds, options.timeout)) {
