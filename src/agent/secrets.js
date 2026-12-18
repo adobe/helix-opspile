@@ -12,6 +12,7 @@
 
 import { entryOf } from '../drafts.js';
 import { unseal } from '../post.js';
+import { isHolding } from '../shares.js';
 import { REFERER, threadReferer } from './referer.js';
 
 /**
@@ -48,6 +49,12 @@ import { REFERER, threadReferer } from './referer.js';
  * request that names one, so a change, or a thread moved to another team or group, counts at
  * once. Values are sealed with TOKEN_KEY, unsealed only here, and never shown again: not to the
  * agent, not in the editor.
+ *
+ * Another team lends a thread its secrets while it works the thread (`lendersOf`): the thread is
+ * in its inbox (its channel is shared with it, or it follows what the thread shows) and one of
+ * its people posted in it. Read on each request too, so the loan ends as soon as either stops
+ * holding. The team the thread is filed under and the customer keep their names: a lent secret
+ * of the same name is not lent, and one that two lending teams both have is lent by neither.
  */
 
 export const PREFIX = 'opspile-secret-';
@@ -132,29 +139,50 @@ export function hostAllowed(hostname, hosts) {
 const hostsOf = (s) => String(s || '').split(',').filter(Boolean);
 
 /**
- * The secrets of a team and a customer, a team's first: `Map<name, row>`, the team's winning
- * over the customer's of the same name. With `value`, sealed, only when `values` is set.
+ * The secrets of a team, a customer and the teams that lend theirs (`lenders`, lendersOf):
+ * `Map<name, row>`, the team's winning over the customer's of the same name, both over a lent
+ * one; a name two lenders have is left out. A lent row has `lent_by`, its team, and
+ * `lender_name`. With `value`, sealed, only when `values` is set.
  */
-async function secretRows(env, { team, org }, { values = false } = {}) {
-  if (!env.DB || (!team && !org)) {
+async function secretRows(env, { team, org, lenders = [] }, { values = false } = {}) {
+  const lent = (lenders || []).filter((t) => t && t !== team);
+  if (!env.DB || (!team && !org && !lent.length)) {
     return new Map();
   }
-  const { results } = await env.DB.prepare(`SELECT scope, name, hosts, description,
-      newrelic_account_id${values ? ', value' : ''} FROM agent_secrets
-    WHERE (scope = 'team' AND slug = ?) OR (scope = 'org' AND slug = ?)
-    ORDER BY CASE scope WHEN 'team' THEN 0 ELSE 1 END, name`).bind(team || '', org || '').all();
+  const { results } = await env.DB.prepare(`SELECT s.scope, s.slug, s.name, s.hosts, s.description,
+      s.newrelic_account_id${values ? ', s.value' : ''},
+      CASE WHEN s.scope = 'team' AND s.slug = ?1 THEN 0 WHEN s.scope = 'org' THEN 1 ELSE 2 END AS rank,
+      (SELECT t.name FROM teams t WHERE t.slug = s.slug) AS team_name
+    FROM agent_secrets s
+    WHERE (s.scope = 'team' AND s.slug = ?1) OR (s.scope = 'org' AND s.slug = ?2)
+      OR (s.scope = 'team' AND s.slug IN (SELECT value FROM json_each(?3)))
+    ORDER BY rank, s.name, s.slug`).bind(team || '', org || '', JSON.stringify(lent)).all();
   const out = new Map();
+  const clashed = new Set();
   for (const r of results || []) {
-    if (!out.has(r.name)) {
-      out.set(r.name, { ...r, hosts: hostsOf(r.hosts) });
+    const { rank, team_name: teamName, ...row } = r;
+    const had = out.get(r.name);
+    if (rank < 2) {
+      if (!had) {
+        out.set(r.name, { ...row, hosts: hostsOf(r.hosts) });
+      }
+    } else if (had?.lent_by) {
+      // Two lending teams with the same name: neither is lent, rather than one by chance.
+      out.delete(r.name);
+      clashed.add(r.name);
+    } else if (!had && !clashed.has(r.name)) {
+      out.set(r.name, {
+        ...row, hosts: hostsOf(r.hosts), lent_by: r.slug, lender_name: teamName || r.slug,
+      });
     }
   }
   return out;
 }
 
 /**
- * What an agent of `target` (its team and customer) may use: `[{ name, scope, hosts,
- * description, newRelicAccountId? }]`, by name, without values.
+ * What an agent of `target` (its team, customer and lenders, agentScope) may use: `[{ name,
+ * scope, hosts, description, newRelicAccountId?, lentBy?, lenderName? }]`, by name, without
+ * values.
  */
 export async function secretsFor(env, target) {
   const rows = await secretRows(env, target || {});
@@ -164,6 +192,7 @@ export async function secretsFor(env, target) {
     hosts: r.hosts,
     description: r.description || '',
     ...(r.newrelic_account_id != null ? { newRelicAccountId: r.newrelic_account_id } : {}),
+    ...(r.lent_by ? { lentBy: r.lent_by, lenderName: r.lender_name } : {}),
   }));
 }
 
@@ -184,27 +213,57 @@ export function secretsNote(list) {
   }
   const lines = list.map((s) => {
     const pin = s.newRelicAccountId != null ? ` (NEW_RELIC_ACCOUNT_ID=${s.newRelicAccountId})` : '';
-    return `- $${s.name}, sent to ${s.hosts.join(', ')}${pin}${s.description ? `: ${s.description}` : ''}`;
+    const lent = s.lentBy ? `, lent by ${s.lenderName || s.lentBy}` : '';
+    return `- $${s.name}, sent to ${s.hosts.join(', ')}${pin}${lent}${s.description ? `: ${s.description}` : ''}`;
   });
-  return `Secrets: the team keeps API keys for you, as variables of your shell. Use them as they are, quoted, where the API wants the key: in a header (curl -H "Authorization: Bearer $NAME"), the URL, a JSON or form body, or curl -u, as $NAME and not encoded: the value is escaped for where it goes (the URL, a form, a JSON string). Your shell only has a placeholder (${PREFIX}NAME): the value is put in on the way out, in HTTPS requests to the hosts listed and nowhere else, and taken out again from what comes back. A request that names a secret for another host is refused, and nothing is sent. You never see a value, so do not try to find one out or ask anyone for it, and never write a placeholder into a draft or a note.
+  const loan = list.some((s) => s.lentBy)
+    ? ' A secret lent by another team is that team\'s: it lends it while this thread is in its inbox and its people post in it, so it may be gone next time.'
+    : '';
+  return `Secrets: the team keeps API keys for you, as variables of your shell. Use them as they are, quoted, where the API wants the key: in a header (curl -H "Authorization: Bearer $NAME"), the URL, a JSON or form body, or curl -u, as $NAME and not encoded: the value is escaped for where it goes (the URL, a form, a JSON string). Your shell only has a placeholder (${PREFIX}NAME): the value is put in on the way out, in HTTPS requests to the hosts listed and nowhere else, and taken out again from what comes back. A request that names a secret for another host is refused, and nothing is sent. You never see a value, so do not try to find one out or ask anyone for it, and never write a placeholder into a draft or a note.${loan}
 ${lines.join('\n')}`;
 }
 
 /**
+ * The other teams that lend thread `entry` (entryOf) their secrets: those whose inbox has it
+ * (`entry.teams`: its channel is shared with them, or they follow what it shows) and one of whose
+ * members posted in it, or in a thread of its group, themselves (a person's message, not deleted;
+ * not the app's). Never the team it is filed under, nor a team that only holds channels (admin).
+ */
+export async function lendersOf(env, entry) {
+  const others = (entry?.teams || []).filter((t) => t !== entry.team && !isHolding(t));
+  if (!others.length || !env.DB) {
+    return [];
+  }
+  const { results } = await env.DB.prepare(`SELECT DISTINCT tm.team FROM messages m
+      JOIN team_members tm ON tm.person = m.person
+    WHERE m.thread IN (SELECT value FROM json_each(?1)) AND m.counted = 1 AND m.deleted = 0
+      AND tm.team IN (SELECT value FROM json_each(?2))`)
+    .bind(JSON.stringify(entry.keys || [entry.key]), JSON.stringify(others)).all();
+  const posted = new Set((results || []).map((r) => r.team));
+  return others.filter((t) => posted.has(t));
+}
+
+/**
  * The team, customer and thread of the agent named `name` (its inbox entry's key, or
- * `kb:<team>:<org>`): `{ team, org, thread }`, `thread` the key of its inbox entry as it is now
- * (the one its target has, src/agent/agent.js, and its MCP servers are told), null for a
+ * `kb:<team>:<org>`): `{ team, org, thread, lenders }`, `thread` the key of its inbox entry as it
+ * is now (the one its target has, src/agent/agent.js, and its MCP servers are told), null for a
  * knowledge-base agent, which works for no thread, and for a name that is no entry's (the dev
- * computer's, which has no D1).
+ * computer's, which has no D1); `lenders` the teams that lend the thread their secrets
+ * (lendersOf), none for an agent of no thread.
  */
 export async function agentScope(env, name) {
   const kb = /^kb:([^:]*):(.*)$/.exec(String(name || ''));
   if (kb) {
-    return { team: kb[1] || null, org: kb[2] || null, thread: null };
+    return {
+      team: kb[1] || null, org: kb[2] || null, thread: null, lenders: [],
+    };
   }
   const entry = name && env.DB ? await entryOf(env, name) : null;
-  return entry ? { team: entry.team, org: entry.org, thread: entry.key }
-    : { team: null, org: null, thread: null };
+  return entry ? {
+    team: entry.team, org: entry.org, thread: entry.key, lenders: await lendersOf(env, entry),
+  } : {
+    team: null, org: null, thread: null, lenders: [],
+  };
 }
 
 const namesIn = (s) => [...String(s || '').matchAll(FIND)].map((m) => m[1]);

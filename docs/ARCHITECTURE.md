@@ -6049,7 +6049,16 @@ choice before each delivery, as it follows its tools (`syncTools`; docs/STATE-MA
 **Computer secrets.** API keys and tokens of a team or a customer (`agent_secrets`, migration
 0060, `src/agent/secrets.js`), kept in the Computer tool of its knowledge base by whoever edits
 it (`/api/kb/tools/secrets`, `src/secretadmin.js`), sealed with `TOKEN_KEY` and never shown
-again. A team's wins over the customer's of the same name. The agent never holds a value: its
+again. A team's wins over the customer's of the same name. Another team lends a thread its
+secrets while it works the thread (`lendersOf`): the thread is in its inbox (its channel is shared
+with it, or it follows what the thread shows) and one of its members posted in it, or in a thread
+of its group, themselves (a person's message, not deleted; never the app's), so a team's key
+goes with its people into the threads they answer in another team's channels. Not the team the
+thread is filed under, nor one that only holds channels (admin). The filing team's and the
+customer's names win over a lent one, and a name two lending teams both have is lent by neither,
+rather than one by chance. The loan is read with the rest on each request, so it ends with the
+post or the follow; nothing of it is stored. The prompt names the lending team of each, and the
+team's secret editor says its keys are lent. The agent never holds a value: its
 prompt lists the names, hosts and descriptions, and pi's `bash` gets each as a variable whose
 value is a placeholder (`$ACME_API_KEY` is `opspile-secret-ACME_API_KEY`), through the tool's
 `prepare`. Every request of the shell's programs, curl's too, leaves through the kernel's proxy
@@ -6065,7 +6074,8 @@ checked again; what comes back has the values replaced by their placeholders, in
 its body, as it is or escaped (`scrubber`, which also finds a value split between chunks). The
 prompt and the shell's variables come from the agent's team and customer as they are now too,
 not from its cached target. A placeholder for another
-host, over HTTP, or for a secret the agent's team and customer do not have is refused with a 403,
+host, over HTTP, or for a secret the agent's team, customer and lenders do not have is refused
+with a 403,
 and nothing is sent. The gateway reads the secrets from D1 on each such request, by the agent's
 team and customer as they are now, so a deleted secret or a moved thread counts at once. What it
 does not stop: a host on the list that publishes what it receives (the agent could post the key
