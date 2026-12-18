@@ -125,7 +125,7 @@ function unitMean(vs) {
 }
 
 /** The mean of vectors `vs`, as they are. */
-function meanOf(vs) {
+export function meanOf(vs) {
   const m = new Float32Array(vs[0].length);
   for (const v of vs) {
     for (let d = 0; d < m.length; d += 1) {
@@ -136,7 +136,7 @@ function meanOf(vs) {
 }
 
 /** `v` with `mean` taken away, of unit length. */
-function centredUnit(v, mean) {
+export function centredUnit(v, mean) {
   const x = Float32Array.from(v, (y, i) => y - (mean ? mean[i] : 0));
   const n = Math.sqrt(dot(x, x)) || 1;
   return x.map((y) => y / n);
@@ -197,17 +197,19 @@ export function cohesionOf(X, idx) {
  * Why a path of `n` threads (`parent` its parent's, `cohesion` theirs, `covered` whether a cluster
  * of the map is mostly inside it) is split: `{ n, share, cohesion, why }`, `why` the reasons
  * (`share`, `threads`, `cohesion`, `covered`), none for one too small for MIN_PARTS parts.
+ * `lean` multiplies SPLIT_SHARE and SPLIT_THREADS: the balance's pressure of a topic's siblings
+ * (src/topicbalance.js `leanOf`: below 1 among fewer than twelve, above among more).
  */
 export function splitReasons({
-  n, parent, cohesion, covered = false,
+  n, parent, cohesion, covered = false, lean = 1,
 }) {
   const share = parent ? n / parent : 0;
   const why = [];
   if (n >= MIN_PARTS * MIN_PART) {
-    if (share > SPLIT_SHARE) {
+    if (share > SPLIT_SHARE * lean) {
       why.push('share');
     }
-    if (n > SPLIT_THREADS) {
+    if (n > SPLIT_THREADS * lean) {
       why.push('threads');
     }
     if (cohesion < SPLIT_COHESION) {
@@ -306,8 +308,8 @@ export const recent = (last, now) => Boolean(last)
  *   the map's likeliest of it);
  * - `mean`: the map's mean of the vectors as stored;
  * - `members`: path or technology → the keys of its threads (Clef's answers);
- * - `paths`: `[{ path, kind, parent }]`, `kind` topic (an area or a topic) or tech, `parent` the
- *   path whose threads its share is of (null: all the map's);
+ * - `paths`: `[{ path, kind, parent, lean? }]`, `kind` topic (an area or a topic) or tech, `parent`
+ *   the path whose threads its share is of (null: all the map's), `lean` splitReasons';
  * - `covered`: the paths a cluster of the map is mostly inside;
  * - `files`: the topic files, as src/topicdrafts.js `matchCluster` reads them;
  * - `previous`: path → the parts of its split of the map before (key lists), `common` the keys
@@ -343,6 +345,7 @@ export function planSplits({
       parent: p.parent ? idxOf(p.parent).length : keys.length,
       cohesion: cohesionOf(X, idx),
       covered: covered.has(p.path),
+      lean: p.lean ?? 1,
     });
     if (reasons.why.length) {
       const got = splitParts(X, idx, {
@@ -440,6 +443,11 @@ async function splitInput(env, built, keys) {
   ]);
   const confirmed = new Set((rows || []).filter((r) => (r.status || CONFIRMED) === CONFIRMED
     && Number(r.enabled) !== 0).map((r) => r.id));
+  // A topic's confirmed siblings, itself too: what the balance's pressure of its level counts.
+  const siblings = new Map();
+  for (const r of (rows || []).filter((x) => confirmed.has(x.id) && x.parent)) {
+    siblings.set(r.parent, (siblings.get(r.parent) || 0) + 1);
+  }
   const fileOf = new Map(files.map((f) => [f.path, f]));
   const answered = (id) => {
     const f = fileOf.get(id);
@@ -456,7 +464,12 @@ async function splitInput(env, built, keys) {
   const paths = [
     ...(rows || []).filter((r) => confirmed.has(r.id) && Number(r.depth || 1) < MAX_DEPTH
       && (!r.parent || confirmed.has(r.parent)) && answered(r.id))
-      .map((r) => ({ path: r.id, kind: 'topic', parent: r.parent || null })),
+      .map((r) => ({
+        path: r.id,
+        kind: 'topic',
+        parent: r.parent || null,
+        ...(r.parent ? { siblings: siblings.get(r.parent) || 1 } : {}),
+      })),
     ...(tech || []).map((r) => ({ path: `tech:${r.tech}`, kind: 'tech', parent: null })),
   ].sort((a, b) => a.path.localeCompare(b.path));
   const { results: before } = previous.id ? await env.DB.prepare(`SELECT kind, target, threads
@@ -468,7 +481,13 @@ async function splitInput(env, built, keys) {
     prev.set(path, [...(prev.get(path) || []), parse(r.threads, [])]);
   }
   return {
-    paths, members, files, previous: prev, previousId: previous.id, prevKeys: previous.keys,
+    paths,
+    members,
+    files,
+    previous: prev,
+    previousId: previous.id,
+    prevKeys: previous.keys,
+    rows: rows || [],
   };
 }
 
@@ -482,8 +501,13 @@ async function splitInput(env, built, keys) {
  * add up to SPLIT_PARTS; a technology's parts `proposed` Features, never written. Every
  * statement holds once per map, so a split run again changes nothing. `{ map, split, candidates,
  * proposed, ms }`, logged, `ms` as the reconcile's (src/topicdrafts.js reconcileMap).
+ *
+ * `lean(n)`, where given, is splitReasons' `lean` of a topic among `n` confirmed siblings (the
+ * balance's pressure, src/topicbalance.js `leanOf`; an area's is 1). `balance`, where given, is
+ * called after the batch with what the split read and planned (src/topicbalance.js `balanceMap`),
+ * and what it answers is the report's `balance`.
  */
-export async function splitMap(env, built, now = new Date()) {
+export async function splitMap(env, built, now = new Date(), { lean = null, balance = null } = {}) {
   const parts = built?.parts;
   if (!env.DB || !parts) {
     return { skipped: 'no map' };
@@ -508,7 +532,7 @@ export async function splitMap(env, built, now = new Date()) {
     threads,
     mean: parts.mean,
     members: input.members,
-    paths: input.paths,
+    paths: input.paths.map((p) => (lean && p.siblings ? { ...p, lean: lean(p.siblings) } : p)),
     covered,
     files: input.files,
     previous: input.previous,
@@ -609,11 +633,22 @@ export async function splitMap(env, built, now = new Date()) {
     }
   }
   await db.batch(statements);
+  const balanced = balance ? await balance(env, built, {
+    threads,
+    mean: parts.mean,
+    members: input.members,
+    rows: input.rows,
+    planned: plans,
+    previousId: input.previousId,
+    common,
+    now,
+  }) : null;
   const report = {
     map: built.id,
     split: plans.filter((p) => p.kind === 'topic' && p.k).map((p) => `${p.path}:${p.k}`),
     candidates: [...chosen],
     proposed: plans.filter((p) => p.kind === 'tech' && p.k).map((p) => `${p.path.slice(5)}:${p.k}`),
+    ...(balanced ? { balance: balanced } : {}),
     ms: Date.now() - started,
   };
   console.log(JSON.stringify({ route: 'topics', action: 'split', ...report }));
@@ -695,6 +730,11 @@ export async function recordSplit(env, map, split) {
     split: split.split?.length || 0,
     candidates: split.candidates?.length || 0,
     proposed: split.proposed?.length || 0,
+    ...(split.balance ? {
+      balance: split.balance.error ? { error: split.balance.error } : {
+        proposals: split.balance.proposals, again: split.balance.again?.length || 0,
+      },
+    } : {}),
     ms: split.ms,
   };
   await env.DB.prepare(`UPDATE topic_reconciles SET report = json_set(COALESCE(report, '{}'),
@@ -705,9 +745,9 @@ export async function recordSplit(env, map, split) {
 /**
  * Map `id`, reconciled, split in an invocation of its own (src/topicrebuild.js runRebuild): read
  * back (storedMap), split (splitMap, which changes nothing run again) and recorded (recordSplit).
- * Logged with how long the read took. `{ map, split?, error? }`.
+ * Logged with how long the read took. `{ map, split?, error? }`. `opts` are splitMap's.
  */
-export async function splitStored(env, id, now = new Date()) {
+export async function splitStored(env, id, now = new Date(), opts = {}) {
   const started = Date.now();
   const built = await storedMap(env, id).catch((e) => ({ error: e.message }));
   if (!built || built.error) {
@@ -716,7 +756,7 @@ export async function splitStored(env, id, now = new Date()) {
     return { map: id, error };
   }
   const readMs = Date.now() - started;
-  const split = await splitMap(env, built, now).catch((e) => ({ error: e.message }));
+  const split = await splitMap(env, built, now, opts).catch((e) => ({ error: e.message }));
   const counted = await recordSplit(env, id, split);
   console.log(JSON.stringify({
     route: 'topics', action: 'split', map: id, read_ms: readMs, ...counted,

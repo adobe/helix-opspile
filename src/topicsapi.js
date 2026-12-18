@@ -60,6 +60,7 @@ import { topicTeams } from './topicteams.js';
 import { areaCoverage } from './topiccoverage.js';
 import { reviewedTopics } from './topicreviews.js';
 import { preparedDecisions } from './topicdecisions.js';
+import { dismissBalance } from './topicbalance.js';
 import { KB_IO } from './topicconfirm.js';
 import {
   clusterPaths, proposedTopics, taxonomyEvents, topicTree, treeRows,
@@ -282,6 +283,18 @@ export async function proposedPage(env, me) {
     merging,
     may: { areas: teams },
   });
+}
+
+/**
+ * POST /api/topics/balance/dismiss `{ key }`: a balance proposal dismissed (src/topicbalance.js
+ * `dismissBalance`), for whoever may change areas: no map proposes it again.
+ */
+export async function dismissBalanceApi(env, me, body) {
+  if (!(await areaTeams(env, me)).length) {
+    return json({ error: 'the admin team and team managers decide the taxonomy\'s proposals' }, 403);
+  }
+  const got = await dismissBalance(env, body?.key, me.email || me.name || 'someone');
+  return got.error ? json({ error: got.error }, got.status) : json(got);
 }
 
 /**

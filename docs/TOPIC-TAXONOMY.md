@@ -18,7 +18,9 @@ described in docs/ARCHITECTURE.md ("Labels and facts", "Topic maps", "Trends") a
 docs/STATE-MACHINES.md ("Catalog compile",
 docs/models/TopicMoves.tla; "Topic answers", docs/models/TopicBackfill.tla; "Topic
 confirmation", docs/models/TopicConfirm.tla; "Topic drafts", docs/models/TopicDrafts.tla;
-"Topic review", docs/models/TopicReview.tla; "Topic splits", docs/models/TopicSplit.tla).
+"Topic review", docs/models/TopicReview.tla; "Topic splits", docs/models/TopicSplit.tla). The
+balance engine's proposals (below, "Balance") came after them ("Topic balance",
+docs/models/TopicBalance.tla).
 
 ## Why
 
@@ -144,7 +146,74 @@ proposed Features (`topic_candidates`, kind `feature`). Still to come:
   Delivery is, has no level under it: its parts are Features beside it, or it becomes a Product
   of its own (`moved_from`), which a person decides on the page.
 - **Splits at the third level.** A part has no level under it, so a part that grows is split no
-  more: the tree would need a fourth level, or the part to move up beside its topic.
+  more: the tree would need a fourth level, or the part to move up beside its topic. The balance
+  (below) proposes splitting it into parts beside it, for a person to decide.
+
+## Balance
+
+Built (src/topicbalance.js, migration `topic_balance`; docs/STATE-MACHINES.md, "Topic balance";
+docs/models/TopicBalance.tla): proposals that move each level of the tree toward OPTIMUM (12)
+items of even size, after each map's split, in its job. A level is a parent and its confirmed
+items: the areas, an area's topics, a topic's parts. Each is counted by Clef's answers of the
+map's threads of the last SPLIT_WEEKS weeks, as the split counts them.
+
+```
+target    t = N / 12                    N the parent's threads (the areas: all those in one)
+pressure  P = (n - 12) / (n + 12)       n the items of the level: 0 at 12, ±1/3 at 24 or 6
+split     σ = log2(s / t) - LEAN · P    an item of s threads
+merge     μ = log2(t / s) + LEAN · P    siblings of s threads together
+cost      C = cv² + log2(max(n, 1) / 12)²
+```
+
+An item is split at σ ≥ SPLIT_AT (1), or when it is spread out (cohesion below SPLIT_COHESION)
+at σ ≥ 0; two to MAX_MERGE (4) siblings are merged at μ ≥ MERGE_AT (1) when they are alike: Clef
+puts ALIKE_SHARED (0.4) of the smaller's threads in the other too (once it has ALIKE_MIN, 5), or
+their centres are ALIKE_NEAR (0.6, cosine in the map's space) or nearer. Every proposal must also
+lower the level's cost C, and carries the level's evenness before and after it (`{ n, cv, gini,
+cost }`). Why so:
+
+- **Doublings.** Sizes are compared as log2, as the count is: an item twice the target is as far
+  off as one at half of it, and the cost weighs the sizes' spread (cv²) and the count's distance
+  from twelve (in doublings, squared) alike. A split whose parts make the sizes more uneven than it
+  brings the count nearer twelve lowers no cost, and is none.
+- **The pressure.** P is symmetric (24 items push toward merges as hard as 6 toward splits) and
+  bounded (one item or fifty is pushed hard, not without end). LEAN (2) is how many doublings of
+  size the count is worth at most: at 24 items a split needs an item 3.2 times the target, at
+  twelve twice, at six 1.26 times; a merge at twelve needs the siblings together at half the
+  target, at 24 at 0.8 of it, at 36 at the target. The more items, the harder it pushes toward
+  merges; the fewer, toward splits.
+- **Alike.** Below mergeSuggestions' SHARED_MATCH (0.7: duplicates, merged whatever their size)
+  and near the 0.5 every other pair of confirmed topics was below in December 2026; below APART
+  (0.7) and CENTRE_MATCH (0.8): topics the map keeps apart, but near enough to live as one when
+  both are small.
+- **Twelve.** About as many items as a reader takes in at a glance, the size the Topics page's
+  sidebar and a follower's list stay readable at; production's 17 areas (December 2026) are near
+  it, so the top of the tree is pushed only a little (P = 0.17).
+
+What it proposes (`topic_balance`, `balance` in GET /api/topics/proposed), for review only:
+
+- **`merge`**: small, alike siblings into the biggest of them, at every level.
+- **`split`**: an area into areas beside it, or a part into parts beside it, its parts
+  src/topicsplit.js `splitParts`' (the split's own of an area). An area's would be draft areas,
+  which do not exist (Clef asks no draft at the top of the tree); a part has no level under it.
+- **`split-area`**: an area with FEW_TOPICS (6) confirmed topics or fewer, broken up by its
+  sub-topic clusters: the threads none of its topics has, split into parts that would be topics.
+- **A topic** is split into parts under it by today's split, as before, its SPLIT_SHARE and
+  SPLIT_THREADS multiplied by 2^(LEAN · P) of its siblings (`leanOf`: 0.43 among three topics, 1
+  among twelve, 1.59 among 24): the more topics beside it, the bigger it must be to split.
+
+A proposal is `proposed` once two maps in a row make it (its key; a split's every part at MATCH
+with one of the map before's), nobody dismissed it and no split or merge of its paths is open; the
+prepared decisions' cron then has its agent prepare it, and the page shows it `ready`. Only the
+newest balanced map's proposals stand (`topic_balance_runs`): a map that proposes nothing makes
+the older ones `stale`. A person
+dismisses it for good (POST /api/topics/balance/dismiss). The constants are reasoned from the
+split's and the merges' measurements, not fitted: a dry run on a made-up tree is
+`node scripts/topic-balance-dryrun.mjs`. Still to come:
+
+- **Writing them.** An area's merge or split needs draft areas (Clef asking drafts at the top of
+  the tree); a topic's merge is the page's Merge into, which the prepared change could start.
+- **Measured constants.** Run on production's maps, as `npm run topics:splits` measured the split.
 
 ## The knowledge-base agent reviews what the cron wrote
 
@@ -226,6 +295,10 @@ Each comes with its stage, its model and a `Broken` configuration that fails:
   writes and their compiles, an older commit's compile, a follow and the merge asked again.
   Nothing is left under the old path once the merge is done, and its threads keep their rows
   until the target lists it.
+- **TopicBalance.tla** (built, after stage 7): the balance's proposals map after map, two maps'
+  jobs at once, a job delivered again, a dismissal, a split of its paths opening. None proposed
+  once dismissed or while a split of its paths is open, none before two maps made it, and none
+  of an older map once a newer one balanced.
 - **TopicBackfill.tla** (built, stage 2): answers asked per thread and path, a failed call
   keeping nothing, a label and a backfill at once never leaving a path asked without its answer.
 

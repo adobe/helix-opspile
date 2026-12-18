@@ -37,6 +37,7 @@ import { maySee, mayWork, teamsOf } from './shares.js';
 import {
   ANSWERED, BY, CENTRE_MATCH, centreSim, foundTopics, INBOX_WRITTEN, jaccard, MATCH,
 } from './topicdrafts.js';
+import { balanceProposals } from './topicbalance.js';
 import { reviewedTopics } from './topicreviews.js';
 import { unpackVectors } from './trends.js';
 
@@ -469,6 +470,24 @@ async function techOf(env, ids) {
 }
 
 /**
+ * A balance proposal's `decision` (the decisions' contract): `gathering` while its map is the
+ * first to propose it (`once`) or something of its paths is open (`waiting`), and while the agent
+ * has not prepared it (`proposed`), `ready` once `prepared` has a change of its key with a summary.
+ * Until the page's `decisionOf` takes balance proposals, which then replaces this.
+ */
+export function balanceDecision(item, prepared = new Map()) {
+  const p = prepared.get(item.key);
+  if (item.state === 'proposed' && p && typeof p.summary === 'string' && p.change?.kind) {
+    return { state: 'ready', waiting: null, prepared: p };
+  }
+  return {
+    state: 'gathering',
+    waiting: item.state === 'proposed' ? 'agent is preparing it' : item.waiting,
+    prepared: null,
+  };
+}
+
+/**
  * GET /api/topics/proposed: the Topics page's New and proposed, as `me` may see it:
  * - `drafts`: every draft path once (its row's file, and the teams that have one), whose (`by`:
  *   `inbox` for the cron's, else a person's), with its threads and customers (Clef's answers),
@@ -480,10 +499,14 @@ async function techOf(env, ids) {
  * - `features`: the catalog's proposals (stage 4's one product's cluster, `kind: product`, and
  *   stage 6's parts of a technology, `kind: feature`), each with its technology, the catalog teams
  *   whose agent is asked, its counts and examples; written nowhere;
- * - `merges`: mergeSuggestions (of drafts, and of two confirmed topics, either team's).
+ * - `merges`: mergeSuggestions (of drafts, and of two confirmed topics, either team's);
+ * - `balance`: the balance engine's proposals (src/topicbalance.js `balanceProposals`), each
+ *   named and with its `decision` (`balanceDecision`); a merge that `merges` suggests already is
+ *   left to it. Counts and paths only.
  * No thread of an individual channel the viewer does not work is named; such are `unseen`.
+ * `prepared`: decision key → the agent's prepared change (the prepared decisions' cron).
  */
-export async function proposedTopics(env, me) {
+export async function proposedTopics(env, me, { prepared = new Map() } = {}) {
   const [rows, found, reviewed, { results: checks }, { results: parts }, { results: splits },
     { results: pending }, { results: catalog }, { results: written }] = await Promise.all([
     treeRows(env),
@@ -524,7 +547,9 @@ export async function proposedTopics(env, me) {
   }]));
   const splitOf = new Map((parts || []).map((p) => [p.path, p.split]));
   const draftRows = [...rows.values()].filter((r) => r.status === 'draft' && r.depth > 1);
-  const merges = await mergeSuggestions(env, rows);
+  const [merges, balanced] = await Promise.all([
+    mergeSuggestions(env, rows), balanceProposals(env),
+  ]);
   const groups = [
     ...new Set([...draftRows.map((r) => r.id), ...(splits || []).map((s) => s.path),
       ...merges.flatMap((m) => [m.from, m.into])]),
@@ -625,6 +650,13 @@ export async function proposedTopics(env, me) {
       };
     }),
     merges,
+    balance: balanced.filter((b) => b.kind !== 'merge' || !merges.some((m) => (
+      [m.from, m.into].sort().join('+') === [...b.from, b.into].sort().join('+'))))
+      .map((b) => ({
+        ...b,
+        name: rows.get(b.path)?.name || b.path,
+        decision: balanceDecision(b, prepared),
+      })),
   };
 }
 

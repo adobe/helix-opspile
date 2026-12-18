@@ -2820,6 +2820,22 @@ and an unchanged thread is never labeled twice):
   Delivery (753 threads of 26 weeks, 885 in the map) splits in two both weeks, its delivery and
   operations (CDN, code, sign-in) and the building of sites (front end, authoring, SEO). No area
   splits in four, and three parts are rare: at SAME the seeds agree on two.
+  **Balance** (src/topicbalance.js, migration `topic_balance`; docs/TOPIC-TAXONOMY.md, "Balance";
+  docs/STATE-MACHINES.md, "Topic balance"): after the split's batch, in its job, each level of the
+  tree (the areas, an area's topics, a topic's parts) is weighed against OPTIMUM (12) items of
+  even size: a target of the parent's threads over twelve, a pressure (n - 12) / (n + 12) that
+  pushes a level of many items toward merges and one of few toward splits, and a cost (the sizes'
+  coefficient of variation squared, plus the count's distance from twelve in doublings, squared)
+  that every proposal lowers. It proposes merging small alike siblings (Clef putting 0.4 of the
+  smaller's threads in both, or centres at 0.6), splitting an area into areas or a part into parts
+  beside it (`splitParts`), and breaking up an area of six topics or fewer by the clusters of the
+  threads none of them has (`split-area`), each with the level's evenness before and after, as
+  rows of `topic_balance`, never files: `proposed`, for the prepared decisions' cron, once two maps
+  in a row make it and nobody dismissed it (`topic_balance_dismissed`, POST
+  /api/topics/balance/dismiss) and no split or merge of its paths is open, decided in the batch.
+  A topic's split into parts under it stays the split's, its SPLIT_SHARE and SPLIT_THREADS
+  multiplied by 2^(2P) of its siblings (`leanOf`). GET /api/topics/proposed lists them as `balance`,
+  counts and paths only.
   A topic's path moves with its file, as a technology's id does: a write that deletes an area's or
   a topic's file and creates one of the same title gives the new one the paths the old one had
   in `moved_from` (an area may become a topic, a topic an area), and a file may list them itself.

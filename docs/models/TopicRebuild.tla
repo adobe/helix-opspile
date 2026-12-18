@@ -95,7 +95,7 @@
      src/topicmap.js sweepTopicMap a831dcea
      src/crontries.js claimTry f28285f6
      src/topicrebuild.js reconcileThenSplit 96c46963
-     src/topicrebuild.js runSplit 16788ce0
+     src/topicrebuild.js runSplit d4724005
      src/topicdrafts.js reconcileMap 9a604ad5
      src/topicrebuild.js endStaleRebuilds ced8dda6
 *)
