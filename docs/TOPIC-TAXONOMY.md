@@ -207,7 +207,8 @@ with one of the map before's), nobody dismissed it and no split or merge of its 
 prepared decisions' cron then has its agent prepare it, and the page shows it `ready`. Only the
 newest balanced map's proposals stand (`topic_balance_runs`): a map that proposes nothing makes
 the older ones `stale`. A person
-dismisses it for good (POST /api/topics/balance/dismiss). The constants are reasoned from the
+dismisses it for good (POST /api/topics/balance/dismiss), who may change the areas of every team
+with a file of its paths (a merge of two teams' topics, both). The constants are reasoned from the
 split's and the merges' measurements, not fitted: a dry run on a made-up tree is
 `node scripts/topic-balance-dryrun.mjs`. Still to come:
 

@@ -62,6 +62,7 @@
  */
 
 import { CONFIRMED } from './areas.js';
+import { ADMIN_TEAM } from './roles.js';
 import { centreSim, jaccard, MATCH } from './topicdrafts.js';
 import {
   centredUnit, cohesionOf, DISMISSED_SPLIT, meanOf, MIN_PART, MIN_PARTS, OPEN_MS, OPEN_SPLIT,
@@ -599,18 +600,31 @@ export const isBalanceKey = (key) => typeof key === 'string' && key.length < 400
   && KINDS.some((k) => key.startsWith(`balance:${k}:`));
 
 /**
- * Proposal `key` dismissed by `by` (an email), in one batch: kept (`topic_balance_dismissed`), so
- * that no map's batch proposes it again, and its rows `no`, so that the prepared decisions' cron
- * picks none of them up. `{ ok, key }`, or `{ error, status }` for no such proposal.
+ * Proposal `key` dismissed by `by` (an email), for who may change the areas of `teams`, in one
+ * batch: kept (`topic_balance_dismissed`), so that no map's batch proposes it again, and its rows
+ * `no`, so that the prepared decisions' cron picks none of them up. A dismissal is for good and
+ * for every team, so it takes changing the areas of every team with a file of one of its paths
+ * (`path`, `into_path`, `from_paths`: a merge of two teams' topics takes both, as Merge into
+ * does); a proposal whose paths no team has a file of any more, the admin team's. `{ ok, key }`,
+ * or `{ error, status }`: 400 or 404 for no such proposal, 403 for teams that are not enough.
  */
-export async function dismissBalance(env, key, by, now = new Date()) {
+export async function dismissBalance(env, key, by, teams, now = new Date()) {
   if (!isBalanceKey(key)) {
     return { error: 'no such proposal', status: 400 };
   }
-  const row = await env.DB.prepare('SELECT 1 AS x FROM topic_balance WHERE key = ? LIMIT 1')
-    .bind(key).first();
+  const row = await env.DB.prepare(`SELECT path, into_path, from_paths FROM topic_balance
+    WHERE key = ? ORDER BY map DESC LIMIT 1`).bind(key).first();
   if (!row) {
     return { error: 'no such proposal', status: 404 };
+  }
+  const paths = [...new Set([row.path, row.into_path, ...parse(row.from_paths, [])]
+    .filter(Boolean))];
+  const { results: owners } = await env.DB.prepare(`SELECT DISTINCT team FROM areas
+    WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(paths)).all();
+  const need = (owners || []).length ? owners.map((o) => o.team) : [ADMIN_TEAM];
+  const missing = need.filter((t) => !(teams || []).includes(t));
+  if (missing.length) {
+    return { error: `dismissing it takes changing ${missing.join(', ')}'s areas`, status: 403 };
   }
   await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO topic_balance_dismissed (key, by, at)

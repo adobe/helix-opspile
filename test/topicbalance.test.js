@@ -32,6 +32,9 @@ const ADMIN = {
 const MEMBER = {
   id: 3, email: 'mo@staff.example', name: 'Mo', staff: 1, teams: [{ slug: 'edge', role: 'member' }],
 };
+const LEAD = {
+  id: 2, email: 'lee@staff.example', name: 'Lee', staff: 1, teams: [{ slug: 'edge', role: 'manager' }],
+};
 
 /** Items of `sizes` threads each, apart (no thread in two, no centre). */
 const items = (sizes) => {
@@ -347,7 +350,16 @@ describe('the balance in D1', () => {
     // A member may not; who may change areas may.
     const no = await dismissBalanceApi(env, MEMBER, { key: 'balance:split:alpha' });
     assert.equal(no.status, 403);
-    assert.equal((await dismissBalance(env, 'balance:split:nowhere', 'x')).status, 404);
+    assert.equal((await dismissBalance(env, 'balance:split:nowhere', 'x', ['admin'])).status, 404);
+    // Another team's manager may not: alpha is the admin team's file.
+    const other = await dismissBalanceApi(env, LEAD, { key: 'balance:split:alpha' });
+    assert.equal(other.status, 403);
+    // A merge of two teams' topics takes changing both teams' areas.
+    DB.sqlite.exec(`INSERT INTO areas (team, id, name, what, enabled, path, changed_at, status,
+        parent, depth) VALUES ('edge', 'gamma', 'GAMMA', 'x', 1, 'areas/gamma.md', 'x', 'confirmed',
+        NULL, 1)`);
+    const both = await dismissBalance(env, 'balance:merge:beta+gamma', 'x', ['edge']);
+    assert.deepEqual([both.status, both.error], [403, 'dismissing it takes changing admin\'s areas']);
     const ok = await dismissBalanceApi(env, ADMIN, { key: 'balance:split:alpha' });
     assert.equal(ok.status, 200);
     assert.ok(DB.sqlite.prepare('SELECT state FROM topic_balance WHERE key = \'balance:split:alpha\'')
