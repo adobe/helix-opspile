@@ -1153,8 +1153,8 @@ const linkPlatform = (href) => messageLinkPlatform(href) || 'Slack';
 // found (in other channels too) by such links. Each one opens in Opspile as well, as a Slack
 // permalink in the thread's messages does (`slackOf`): the page asks which thread a link is
 // to (POST /api/thread/resolve, which answers only with a thread the viewer may see, else 404)
-// once a page, and draws the sidebar again. Only a 404 is kept as "none": a lookup that
-// failed is asked again with a later drawing, after SIDE_LINK_RETRY_MS.
+// once a page, and draws the sidebar again. Only a refusal (404, 403) is kept as "none": a
+// lookup that failed is asked again with a later drawing, after SIDE_LINK_RETRY_MS.
 const sideLinks = new Map();
 const sideLinksAsked = new Map();
 const SIDE_LINK_RETRY_MS = 30_000;
@@ -1169,7 +1169,8 @@ async function resolveSideLink(key, href) {
     return;
   }
   if (res.ok && res.data?.thread) sideLinks.set(href, { thread: res.data.thread });
-  else if (res.status === 404) sideLinks.set(href, null);
+  // Not the viewer's to open (404), or not now (403): an answer, kept for the page.
+  else if (res.status === 404 || res.status === 403) sideLinks.set(href, null);
   else return;
   sideLinksAsked.delete(href);
   if (sideLinks.size > SIDE_LINKS_MAX) sideLinks.delete(sideLinks.keys().next().value);
