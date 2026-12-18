@@ -383,7 +383,7 @@ export function planBalance({
   const proposals = [];
   const add = (p, at) => {
     const parts = p.parts ? p.parts.map((list) => ({
-      keys: list.map((i) => keys[i]), customers: customersOf(list),
+      keys: list.map((i) => keys[i]), threads: list.length, customers: customersOf(list),
     })) : null;
     const idx = p.kind === MERGE ? new Set(p.paths.flatMap((x) => idxOf(x))) : null;
     const full = {

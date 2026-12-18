@@ -461,11 +461,12 @@ describe('the balance engine\'s proposals', () => {
   it('are taken by their key, the same from map to map, and what they propose', async () => {
     const DB = d1();
     assert.deepEqual(await balanceProposals({ DB }), []);
-    DB.sqlite.exec(`CREATE TABLE topic_balance (map INTEGER, key TEXT, kind TEXT, level TEXT, path TEXT,
-        from_paths TEXT, into_path TEXT, parts TEXT, threads INTEGER, customers INTEGER, why TEXT, state TEXT);
-      INSERT INTO topic_balance VALUES (3, 'balance:merge:cdn/a+cdn/b', 'merge', 'cdn', NULL, '["cdn/a"]', 'cdn/b', NULL, 40, 5, 'two small topics', 'proposed'),
-        (3, 'balance:split:seo', 'split', '', 'seo', NULL, NULL, '[{"threads": 2, "customers": 2, "keys": ["t8", "t9"]}, {"threads": 1, "customers": 1, "keys": ["t7"]}]', 400, 30, NULL, 'proposed'),
-        (2, 'balance:split:old', 'split', '', 'old', NULL, NULL, '[]', 1, 1, NULL, 'proposed');
+    // The table of migration 0174 (src/topicbalance.js), its rows as balanceMap writes them.
+    DB.sqlite.exec(`INSERT INTO topic_balance (map, key, kind, level, depth, path, from_paths,
+        into_path, parts, threads, customers, why, state, found_at)
+      VALUES (3, 'balance:merge:cdn/a+cdn/b', 'merge', 'cdn', 2, 'cdn/b', '["cdn/a"]', 'cdn/b', NULL, 40, 5, 'two small topics', 'proposed', 'x'),
+        (3, 'balance:split:seo', 'split', '', 1, 'seo', NULL, NULL, '[{"threads": 2, "customers": 2, "keys": ["t8", "t9"]}, {"threads": 1, "customers": 1, "keys": ["t7"]}]', 400, 30, NULL, 'proposed', 'x'),
+        (2, 'balance:split:old', 'split', '', 1, 'old', NULL, NULL, '[]', 1, 1, NULL, 'proposed', 'x');
       INSERT INTO areas (team, id, name, what, enabled, path, parent, depth) VALUES ('edge', 'cdn/b', 'B', 'b', 1, 'areas/cdn/b.md', 'cdn', 2);
       INSERT INTO thread_areas (thread, area, p) VALUES ('t1', 'cdn/a', 0.9), ('t2', 'cdn/b', 0.8)`);
     const [p, split] = await balanceProposals({ DB });

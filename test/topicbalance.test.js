@@ -19,6 +19,7 @@ import {
   alikeOf, balanceKey, balanceLevel, balanceMap, balanceProposals, dismissBalance, evenness,
   leanOf, mergeScore, OPTIMUM, planBalance, pressureOf, splitScore,
 } from '../src/topicbalance.js';
+import { balanceProposals as decisionSources } from '../src/topicdecisions.js';
 import { proposedTopics } from '../src/topicpage.js';
 import { dismissBalanceApi } from '../src/topicsapi.js';
 import { splitMap, splitReasons, SPLIT_SHARE } from '../src/topicsplit.js';
@@ -236,6 +237,16 @@ describe('the balance in D1', () => {
     assert.deepEqual([merge.path, merge.into_path, JSON.parse(merge.from_paths)], ['beta', 'beta', ['gamma']]);
     const split = picked.find((r) => r.kind === 'split');
     assert.deepEqual(JSON.parse(split.parts).map((p) => p.keys.length), [448, 448]);
+    // What the prepared decisions' cron reads of each part (src/topicdecisions.js).
+    assert.deepEqual(JSON.parse(split.parts).map((p) => p.threads), [448, 448]);
+    // The prepared decisions' cron reads them: by key, its parts counted, the owner's team.
+    const sources = await decisionSources(env);
+    assert.equal(sources.length, 6);
+    const alpha = sources.find((x) => x.key === 'balance:split:alpha');
+    assert.deepEqual([alpha.subject, alpha.team, alpha.input.move, alpha.input.parts], [
+      'balance:split:alpha', 'admin', 'split', [
+        { threads: 448, customers: 9 }, { threads: 448, customers: 9 }],
+    ]);
     // Map 8 deletes map 6's rows (the maps before the previous one).
     await balanceMap(env, { id: 8 }, input(7));
     assert.equal(rows(6).length, 0);
@@ -256,6 +267,7 @@ describe('the balance in D1', () => {
     assert.deepEqual(DB.sqlite.prepare(`SELECT key FROM topic_balance WHERE state = 'proposed'
       AND map = (SELECT MAX(map) FROM topic_balance)`).all(), []);
     assert.deepEqual(await balanceProposals(env), []);
+    assert.deepEqual(await decisionSources(env), []);
     // Map 7's job delivered again late, after map 8's: its rows stay stale, and a fresh one is too.
     DB.sqlite.exec('DELETE FROM topic_balance WHERE map = 7');
     await balanceMap(env, { id: 7 }, input(6));

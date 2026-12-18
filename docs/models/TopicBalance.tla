@@ -42,7 +42,7 @@
    Code (compared with this model; `npm run models -- --stamp TopicBalance` after comparing again):
      src/topicbalance.js balanceMap eb61d9cb
      src/topicbalance.js previousBalance ada0ce3f
-     src/topicbalance.js planBalance ee9124ff
+     src/topicbalance.js planBalance d9fc8811
      src/topicbalance.js BALANCE_STATE bbf3859f
      src/topicbalance.js dismissBalance fa33d17e
 *)
