@@ -24,7 +24,8 @@ import { reconcile } from '../src/topicdrafts.js';
 import { setPersonFollowBy } from '../src/follows.js';
 import { mergeArea } from '../src/topicsapi.js';
 import {
-  clusterPaths, examplesOf, mergeSuggestions, proposedTopics, taxonomyEvents, topicTree, treeRows,
+  clusterPaths, decisionKey, decisionOf, examplesOf, mergeSuggestions, proposedTopics, splitReasons,
+  taxonomyEvents, topicTree, treeRows,
 } from '../src/topicpage.js';
 import { BY } from '../src/topicnames.js';
 import { d1 } from './d1.js';
@@ -170,7 +171,14 @@ describe('New and proposed (src/topicpage.js)', () => {
     assert.equal(draft('cdn/chains').who, 'Lee');
     // Chains' threads are Loops' (Jaccard 3/5), both asked on all of CDN's: merge it there.
     assert.deepEqual(out.merges, [{
-      from: 'cdn/chains', into: 'cdn/loops', by: 'answers', score: 0.6, fromTeam: 'edge', intoTeam: 'edge',
+      from: 'cdn/chains',
+      into: 'cdn/loops',
+      by: 'answers',
+      score: 0.6,
+      fromTeam: 'edge',
+      intoTeam: 'edge',
+      // Clef's answers suggest it: a person's to decide now.
+      decision: { state: 'ready', waiting: null, prepared: null },
     }]);
   });
 
@@ -234,7 +242,7 @@ describe('New and proposed (src/topicpage.js)', () => {
     DB.sqlite.exec(`INSERT INTO topic_writes (team, path, action, at, done_at, split) VALUES
       ('edge', 'cdn/purges/keys', 'draft', '2026-12-07T00:00:00Z', '2026-12-07T00:00:00Z', 'cdn/purges');
       INSERT INTO topic_splits (map, kind, path, threads, customers, why, k, found_at)
-      VALUES (2, 'topic', 'cdn/purges', 40, 9, '{"threads":true,"share":false}', 2, '2026-12-07T00:00:00Z');
+      VALUES (2, 'topic', 'cdn/purges', 40, 9, '["threads","share"]', 2, '2026-12-07T00:00:00Z');
       INSERT INTO topic_candidates (map, cluster, area, kind, target, threads, customers, name, what, path, state, found_at)
       VALUES (2, 30, 'cdn/purges', 'split', 'cdn/purges', '["k1"]', 1, 'Errors', 'purge errors', 'cdn/purges/errors', 'checked', 'x'),
         (2, 31, '', 'feature', 'edge/thing', '["k0","k1"]', 2, NULL, NULL, NULL, 'proposed', 'x'),
@@ -246,14 +254,84 @@ describe('New and proposed (src/topicpage.js)', () => {
     assert.equal(out.drafts.find((d) => d.id === 'cdn/purges/keys').split, 'cdn/purges');
     const [s] = out.splits;
     assert.equal(s.path, 'cdn/purges');
-    assert.deepEqual(s.why, ['threads']);
+    // Its reasons as src/topicsplit.js writes them, a list of ids: not their indexes ("0").
+    assert.deepEqual(s.why, ['threads', 'share']);
     assert.deepEqual(s.drafts, ['cdn/purges/keys']);
+    // A part still to be written: the split waits on the system, nothing to decide yet.
+    assert.deepEqual(s.decision, { state: 'gathering', waiting: 'parts being written', prepared: null });
     assert.deepEqual(s.parts.map((p) => [p.name, p.state, p.threads]), [['Errors', 'checked', 1]]);
     // Two maps in a row only (`proposed`), each of its technology and its catalog's team.
     assert.deepEqual(out.features.map((f) => [f.kind, f.tech, f.name, f.teams, f.threads]), [
       ['feature', 'edge/thing', 'Thing', ['edge'], 2], ['product', 'edge/thing', 'Thing', ['edge'], 1],
     ]);
     assert.equal(out.features[0].examples.length, 2);
+    // No prepared change yet: the agent prepares it, and it is no decision until then.
+    assert.deepEqual(out.features.map((f) => f.decision), [
+      { state: 'gathering', waiting: 'agent is preparing it', prepared: null },
+      { state: 'gathering', waiting: 'agent is preparing it', prepared: null },
+    ]);
+    assert.equal(out.drafts.find((d) => d.id === 'cdn/purges/keys').decision.state, 'ready');
+    // With one prepared (by its key), that one is ready, with it.
+    const prepared = new Map([[decisionKey('catalog', out.features[0]), {
+      at: '2026-12-08T00:00:00Z', by: 'agent:edge', summary: 'Make it a Feature.', change: { kind: 'feature', name: 'Bit', of: 'Thing' }, commit: null,
+    }]]);
+    const again = await proposedTopics(env, as(ADMIN), { prepared });
+    assert.equal(again.features[0].decision.state, 'ready');
+    assert.equal(again.features[0].decision.prepared.change.of, 'Thing');
+    assert.equal(again.features[1].decision.state, 'gathering');
+  });
+
+  it('reads a split\'s reasons as a list of ids, and as the objects of rows from before', () => {
+    assert.deepEqual(splitReasons('["share"]'), ['share']);
+    assert.deepEqual(splitReasons('["share","cohesion"]'), ['share', 'cohesion']);
+    assert.deepEqual(splitReasons('{"threads":true,"covered":true,"share":false}'), ['threads', 'covered']);
+    assert.deepEqual(splitReasons(['threads']), ['threads']);
+    for (const none of [null, '', 'not json', '3', '[1,2]']) {
+      assert.deepEqual(splitReasons(none), [], String(none));
+    }
+  });
+
+  it('says which item is a person\'s to decide now, and what the others wait for', () => {
+    const part = (state) => ({ state, threads: 3, customers: 1 });
+    const split = (parts, drafts = []) => decisionOf('split', { path: 'cdn', parts, drafts });
+    // A split: a part waiting for other splits, or for one more map, waits; its written parts
+    // with nothing else to come are a person's.
+    assert.deepEqual(split([part('later')]), { state: 'gathering', waiting: 'waiting for other splits', prepared: null });
+    assert.equal(split([part('waiting')]).waiting, 'waiting for other splits');
+    assert.equal(split([part('once'), part('once')]).waiting, 'needs one more map');
+    assert.equal(split([part('once'), part('named')], ['cdn/a']).waiting, 'parts being written');
+    assert.equal(split([part('no')], ['cdn/a']).state, 'ready');
+    assert.deepEqual(split([part('no')]), { state: 'gathering', waiting: 'no part proposed yet', prepared: null });
+    // A merge, and one half done, are ready; a draft too, but while its agent reviews it.
+    assert.equal(decisionOf('merge', { from: 'cdn/a', into: 'cdn/b' }).state, 'ready');
+    assert.equal(decisionOf('half', { team: 'edge', id: 'cdn/a' }).state, 'ready');
+    assert.equal(decisionOf('draft', { id: 'cdn/a' }).state, 'ready');
+    assert.deepEqual(decisionOf('draft', { id: 'cdn/a', review: { state: 'open' } }), {
+      state: 'gathering', waiting: 'agent is reviewing it', prepared: null,
+    });
+    // A catalog or balance proposal: the agent's prepared change makes it a decision, and a run
+    // that failed (no summary, or no change) is none: it stays gathering, to be prepared again.
+    const ok = { summary: 'Merge them.', change: { kind: 'merge', from: 'cdn/a', into: 'cdn/b' }, by: 'agent:edge' };
+    assert.equal(decisionOf('catalog', { key: 'feature:1:2', teams: ['edge'] }, { prepared: ok }).state, 'ready');
+    // Of a technology no team's catalog has, no agent prepares one: it says so.
+    assert.equal(decisionOf('catalog', { key: 'feature:1:2', teams: [] }).waiting, 'in no team\'s catalog');
+    const balance = { key: 'balance:split:cdn', state: 'proposed' };
+    assert.equal(decisionOf('balance', balance, { prepared: ok }).prepared.summary, 'Merge them.');
+    assert.equal(decisionOf('balance', balance).waiting, 'agent is preparing it');
+    // A balance proposal of one map, or one waiting on another: gathering, prepared or not.
+    assert.equal(decisionOf('balance', { ...balance, state: 'once' }, { prepared: ok }).waiting, 'needs one more map');
+    assert.deepEqual(decisionOf('balance', { ...balance, state: 'waiting', waiting: 'its parent splits first' }), {
+      state: 'gathering', waiting: 'its parent splits first', prepared: null,
+    });
+    for (const failed of [{ error: 'timeout' }, { summary: '', change: { kind: 'merge' } }, { summary: 'x' }, null]) {
+      assert.deepEqual(decisionOf('catalog', { key: 'feature:1:2', teams: ['edge'] }, { prepared: failed }), {
+        state: 'gathering', waiting: 'agent is preparing it', prepared: null,
+      });
+    }
+    assert.deepEqual([
+      decisionKey('catalog', { key: 'feature:1:2' }), decisionKey('split', { path: 'cdn' }),
+      decisionKey('merge', { from: 'cdn/a', into: 'cdn/b' }), decisionKey('draft', { id: 'cdn/a' }),
+    ], ['feature:1:2', 'split:cdn', 'merge:cdn/a>cdn/b', 'draft:cdn/a']);
   });
 
   it('counts the threads of an individual channel apart as it quotes them: by who may work it', async () => {

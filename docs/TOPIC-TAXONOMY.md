@@ -264,7 +264,8 @@ proposal for a person to apply (a catalog's Feature, or a Feature made a Product
 ## The Topics page
 
 Built (docs/ARCHITECTURE.md, "Topic maps", "Trends"; src/topicpage.js, ui/topicnew.js): New and
-proposed (the drafts, the splits with their parts, the topics alike enough to merge and the
+proposed, the panel's Review tab, each item a decision ready or still gathering data
+(`decisionOf`) (the drafts, the splits with their parts, the topics alike enough to merge and the
 catalog's proposals, with their counts, sparklines, Clef's check, the agent's review and examples
 the viewer may see, and Confirm, Rename, Move under, Merge into and Dismiss), the map and the trends
 by path (the clusters a toggle away), the addresses of the clusters from before read as the files

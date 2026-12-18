@@ -294,6 +294,115 @@ export async function examplesOf(env, me, groups) {
   return out;
 }
 
+// ---- decisions ----------------------------------------------------------------------------------
+
+/**
+ * Why a path was split, as its row of `topic_splits` has it (src/topicsplit.js splitReasons): a
+ * JSON list of reason ids (`["share", "threads"]`), or, in rows from before, an object of them
+ * (`{ "threads": true }`). The ids, either way; none for anything else.
+ */
+export function splitReasons(why) {
+  const v = typeof why === 'string' ? parse(why, null) : why;
+  if (Array.isArray(v)) {
+    return v.filter((x) => typeof x === 'string' && x);
+  }
+  if (v && typeof v === 'object') {
+    return Object.keys(v).filter((k) => v[k]);
+  }
+  return [];
+}
+
+/** What a split's part not written yet waits on (src/topicsplit.js), said short; else nothing. */
+const PART_WAITS = {
+  new: 'parts being written',
+  named: 'parts being written',
+  checked: 'parts being written',
+  writing: 'parts being written',
+  waiting: 'waiting for other splits',
+  later: 'waiting for other splits',
+  once: 'needs one more map',
+};
+/** Of several, the one said: what the system does now first, then what it waits for. */
+const WAIT_ORDER = ['parts being written', 'waiting for other splits', 'needs one more map'];
+
+/**
+ * The key a decision of `kind` is known by (to the prepared-decisions cron, which prepares the
+ * agent's change of it): a catalog or balance proposal its own `key`, a split its path, a merge
+ * its two paths, a draft its path.
+ */
+export function decisionKey(kind, item) {
+  const of = {
+    split: () => `split:${item.path}`,
+    merge: () => `merge:${item.from}>${item.into}`,
+    draft: () => `draft:${item.id}`,
+    half: () => `half:${item.team}:${item.id}`,
+  }[kind];
+  return of ? of() : item.key || `${kind}:${item.id || item.path || ''}`;
+}
+
+/**
+ * The agent's prepared change of an item, as the page may show it: only a finished run's, which
+ * says what to do (`summary`) and the change (`change.kind`). A failed or half run is none, and
+ * its item stays gathering until it is prepared again (a failure is not an answer).
+ */
+function preparedOf(p) {
+  if (!p || typeof p.summary !== 'string' || !p.summary.trim() || !p.change?.kind) {
+    return null;
+  }
+  return {
+    at: p.at || null,
+    by: p.by || null,
+    summary: p.summary.trim(),
+    change: p.change,
+    commit: p.commit || null,
+  };
+}
+
+/**
+ * The decision of an item of New and proposed (docs/ARCHITECTURE.md, "Topic maps"): `{ state,
+ * waiting, prepared }`, `ready` when a person can decide it now, else `gathering` with what it
+ * waits for. The one place that says so, from what the item's rows say, and `prepared`, the
+ * agent's prepared change of it (the prepared-decisions cron's, by `decisionKey`):
+ * - `draft`: ready, but while its knowledge base's agent reviews it ("agent is reviewing it");
+ * - `split`: ready once nothing of it waits on the system: a part still to be named, checked or
+ *   written, one waiting for other splits, or found in one map only ("needs one more map");
+ * - `merge`, `half`: ready (Clef's answers suggest it; a half-done merge waits to be finished);
+ * - `catalog`: ready once its catalog team's agent prepared the change (src/topicdecisions.js),
+ *   else "agent is preparing it", or "in no team's catalog" where no agent would;
+ * - `balance` (src/topicbalance.js, its `state`): of one map ("needs one more map"), waiting on
+ *   another (its own `waiting`), else as a catalog proposal.
+ */
+export function decisionOf(kind, item, { prepared = null } = {}) {
+  const ready = (p = null) => ({ state: 'ready', waiting: null, prepared: p });
+  const gathering = (waiting, p = null) => ({ state: 'gathering', waiting, prepared: p });
+  const p = preparedOf(prepared);
+  if (kind === 'draft') {
+    return item.review?.state === 'open' ? gathering('agent is reviewing it', p) : ready(p);
+  }
+  if (kind === 'split') {
+    const waits = new Set((item.parts || []).map((x) => PART_WAITS[x.state]).filter(Boolean));
+    const wait = WAIT_ORDER.find((w) => waits.has(w));
+    if (wait) {
+      return gathering(wait, p);
+    }
+    return (item.drafts || []).length ? ready(p) : gathering('no part proposed yet', p);
+  }
+  if (kind === 'merge' || kind === 'half') {
+    return ready(p);
+  }
+  if (kind === 'balance' && item.state === 'once') {
+    return gathering('needs one more map', p);
+  }
+  if (kind === 'balance' && item.state === 'waiting') {
+    return gathering(item.waiting || 'waiting for another change', p);
+  }
+  if (kind === 'catalog' && !p && !(item.teams || []).length) {
+    // No team's catalog has its technology: no agent prepares it.
+    return gathering('in no team\'s catalog');
+  }
+  return p ? ready(p) : gathering('agent is preparing it');
+}
+
 // ---- New and proposed ---------------------------------------------------------------------------
 
 /**
@@ -470,24 +579,6 @@ async function techOf(env, ids) {
 }
 
 /**
- * A balance proposal's `decision` (the decisions' contract): `gathering` while its map is the
- * first to propose it (`once`) or something of its paths is open (`waiting`), and while the agent
- * has not prepared it (`proposed`), `ready` once `prepared` has a change of its key with a summary.
- * Until the page's `decisionOf` takes balance proposals, which then replaces this.
- */
-export function balanceDecision(item, prepared = new Map()) {
-  const p = prepared.get(item.key);
-  if (item.state === 'proposed' && p && typeof p.summary === 'string' && p.change?.kind) {
-    return { state: 'ready', waiting: null, prepared: p };
-  }
-  return {
-    state: 'gathering',
-    waiting: item.state === 'proposed' ? 'agent is preparing it' : item.waiting,
-    prepared: null,
-  };
-}
-
-/**
  * GET /api/topics/proposed: the Topics page's New and proposed, as `me` may see it:
  * - `drafts`: every draft path once (its row's file, and the teams that have one), whose (`by`:
  *   `inbox` for the cron's, else a person's), with its threads and customers (Clef's answers),
@@ -501,12 +592,16 @@ export function balanceDecision(item, prepared = new Map()) {
  *   whose agent is asked, its counts and examples; written nowhere;
  * - `merges`: mergeSuggestions (of drafts, and of two confirmed topics, either team's);
  * - `balance`: the balance engine's proposals (src/topicbalance.js `balanceProposals`), each
- *   named and with its `decision` (`balanceDecision`); a merge that `merges` suggests already is
- *   left to it. Counts and paths only.
- * No thread of an individual channel the viewer does not work is named; such are `unseen`.
- * `prepared`: decision key → the agent's prepared change (the prepared decisions' cron).
+ *   named; a merge that `merges` suggests already is left to it. Counts and paths only.
+ * Each item with its `decision` (`decisionOf`), of `prepared`, the agent's prepared changes by
+ * `decisionKey` (src/topicdecisions.js `preparedDecisions`). No thread of an individual channel
+ * the viewer does not work is named; such are `unseen`.
  */
 export async function proposedTopics(env, me, { prepared = new Map() } = {}) {
+  const decide = (kind, item) => ({
+    ...item,
+    decision: decisionOf(kind, item, { prepared: prepared.get(decisionKey(kind, item)) }),
+  });
   const [rows, found, reviewed, { results: checks }, { results: parts }, { results: splits },
     { results: pending }, { results: catalog }, { results: written }] = await Promise.all([
     treeRows(env),
@@ -607,12 +702,12 @@ export async function proposedTopics(env, me, { prepared = new Map() } = {}) {
     }
   }
   return {
-    drafts,
-    splits: (splits || []).filter((s) => rows.has(s.path)).map((s) => ({
+    drafts: drafts.map((d) => decide('draft', d)),
+    splits: (splits || []).filter((s) => rows.has(s.path)).map((s) => decide('split', {
       path: s.path,
       name: rows.get(s.path).name,
       map: s.map,
-      why: Object.keys(parse(s.why, {})).filter((k) => parse(s.why, {})[k]),
+      why: splitReasons(s.why),
       k: s.k,
       at: s.found_at,
       // The parts written: the drafts under it whose write says so.
@@ -634,7 +729,7 @@ export async function proposedTopics(env, me, { prepared = new Map() } = {}) {
         tech: id, name: id, product: null, teams: [],
       };
       const e = counts(featureKey(c));
-      return {
+      return decide('catalog', {
         key: featureKey(c),
         kind: c.kind,
         tech: id,
@@ -647,16 +742,12 @@ export async function proposedTopics(env, me, { prepared = new Map() } = {}) {
         // Of its threads as the map found them, not Clef's answers: a proposal has no question.
         threads: parse(c.threads, []).length,
         customers: Number(c.customers) || e.customers,
-      };
+      });
     }),
-    merges,
+    merges: merges.map((m) => decide('merge', m)),
     balance: balanced.filter((b) => b.kind !== 'merge' || !merges.some((m) => (
       [m.from, m.into].sort().join('+') === [...b.from, b.into].sort().join('+'))))
-      .map((b) => ({
-        ...b,
-        name: rows.get(b.path)?.name || b.path,
-        decision: balanceDecision(b, prepared),
-      })),
+      .map((b) => decide('balance', { ...b, name: rows.get(b.path)?.name || b.path })),
   };
 }
 

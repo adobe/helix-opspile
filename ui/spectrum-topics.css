@@ -279,7 +279,11 @@ p.trend { display: flex; align-items: center; }
 .spectrum .panel .more { margin-top: var(--spectrum-spacing-75); }
 /* Following a node, and the areas: the teams author them here (src/topicsapi.js). */
 .spectrum .panel > .acts { gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-100); }
-.spectrum .panel table.areas td.acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--spectrum-spacing-75); }
+.spectrum .panel table.areas td.acts { width: 1%; white-space: nowrap; text-align: end; }
+.spectrum .panel table.areas .rowacts { display: inline-flex; align-items: center; gap: var(--spectrum-spacing-50); }
+/* A row's status (off, draft, dismissed, retired, orphaned): a neutral Badge, small. */
+.spectrum .panel table.areas .chip { margin-inline-start: var(--spectrum-spacing-50); }
+.spectrum .panel table.areas .askmove { display: flex; flex-wrap: wrap; gap: var(--spectrum-spacing-75); margin-top: var(--spectrum-spacing-75); }
 .spectrum .panel table.areas tr.off td:first-child { color: var(--spectrum-neutral-subdued-content-color-default); }
 .spectrum .panel table.areas .pickr-a { text-align: left; }
 /* How much of an area its confirmed topics cover (src/topiccoverage.js): its share, and the
@@ -566,11 +570,14 @@ p.trend { display: flex; align-items: center; }
    the start, its Follow at the end, on one line where the panel is as wide as it is beside the
    map. The menu's trigger: an icon-only ActionButton, as tall as the others and square. */
 .spectrum .panel .newrow .acts .newfollow { margin-inline-start: auto; }
-.spectrum .panel .newrow .acts .newmore {
+.spectrum .panel .newmore {
   display: grid; place-items: center; flex: none;
   width: var(--s2-ctl); min-height: var(--s2-ctl); padding: 0;
 }
-.spectrum .panel .newrow .acts .newmore svg { width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); fill: currentColor; }
+.spectrum .panel .newmore svg { width: var(--spectrum-workflow-icon-size-100); height: var(--spectrum-workflow-icon-size-100); fill: currentColor; }
+/* In Manage's rows, quiet and as tall as the compact Follow beside it. */
+.spectrum .panel table.areas .newmore { width: var(--spectrum-component-height-75); min-height: var(--spectrum-component-height-75); background: transparent; border-color: transparent; }
+.spectrum .panel table.areas .newmore:hover { background: var(--s2-hover); }
 /* Its Menu: a Popover under its trigger (the popover's anchor), over it where there is no room
    below, its items S2's Menu items. */
 .spectrum .newmenu {
@@ -587,14 +594,73 @@ p.trend { display: flex; align-items: center; }
   box-shadow: var(--s2-elevated);
 }
 .spectrum .newmenu:popover-open { display: flex; flex-direction: column; }
-.spectrum .newmenu button {
+.spectrum .newmenu :is(button, a) {
   min-height: var(--spectrum-component-height-100);
   padding: var(--spectrum-component-top-to-text-100) var(--spectrum-component-edge-to-text-100);
   border: 0; border-radius: var(--spectrum-corner-radius-100);
   background: none; text-align: start;
   color: var(--spectrum-neutral-content-color-default);
 }
-.spectrum .newmenu button:hover { background: var(--s2-hover); }
-.spectrum .newmenu button:focus-visible { background: var(--s2-hover); outline: var(--s2-focus); outline-offset: calc(var(--spectrum-focus-indicator-thickness) * -1); }
+.spectrum .newmenu a { display: flex; align-items: center; text-decoration: none; font-size: var(--spectrum-font-size-100); }
+.spectrum .newmenu :is(button, a):hover { background: var(--s2-hover); }
+.spectrum .newmenu :is(button, a):focus-visible { background: var(--s2-hover); outline: var(--s2-focus); outline-offset: calc(var(--spectrum-focus-indicator-thickness) * -1); }
 .spectrum .panel .newact { margin: var(--spectrum-spacing-100) 0 0; padding: var(--spectrum-spacing-200); }
 .spectrum .panel .hint.legacy { padding: var(--spectrum-spacing-100) var(--spectrum-spacing-200); border-radius: var(--spectrum-corner-radius-100); background: var(--spectrum-notice-subtle-background-color-default); }
+
+/* ---- the panel without a pick: three tabs ---------------------------------------------------
+   A SegmentedControl as wide as the panel (ui/sidenav.js `lenses`, kept per browser): Overview,
+   Review with how many decisions are ready, Manage. */
+.spectrum .panel .paneltabs { display: flex; margin: 0 0 var(--spectrum-spacing-300); }
+.spectrum .panel .paneltabs button {
+  flex: 1; min-width: 0; height: var(--spectrum-component-height-75); padding: 0 var(--spectrum-spacing-100);
+  overflow: hidden; font-size: var(--spectrum-font-size-75); text-overflow: ellipsis; white-space: nowrap;
+}
+.spectrum .panel .paneltabs button .n { font-weight: var(--spectrum-regular-font-weight); font-variant-numeric: tabular-nums; }
+.spectrum .panel .paneltabs button[aria-pressed="false"] .n { color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum .panel .panetab > section:first-child > h3:first-child,
+.spectrum .panel .panetab > h3:first-child { margin-top: 0; }
+.spectrum .panel .panetab > .newprop { margin-top: 0; border-bottom: 0; }
+/* Where topics are missing: an area a row, its gap under its name, a Meter of it (none: an area
+   with no topic at all, in the notice color). */
+.spectrum .panel .missing .pickr { min-height: var(--spectrum-component-height-200); }
+.spectrum .panel .missing .pickr .nm .sub { display: block; overflow: hidden; text-overflow: ellipsis; }
+.spectrum .panel .missing .meter .fill.none { background: var(--spectrum-notice-visual-color); }
+/* Review (ui/topicnew.js): a decision a card, its kind a Detail above it, what would change in
+   body text, the agent's summary under it; those gathering data a row each, their detail folded,
+   what each waits for a neutral Badge. */
+.spectrum .panel .newrow .detail {
+  margin: 0 0 var(--spectrum-spacing-50);
+  color: var(--spectrum-neutral-subdued-content-color-default);
+  font-size: var(--spectrum-font-size-50);
+  font-weight: var(--spectrum-bold-font-weight);
+  text-transform: uppercase;
+}
+.spectrum .panel .newrow .change { margin: var(--spectrum-spacing-100) 0 0; font-weight: var(--spectrum-bold-font-weight); line-height: var(--spectrum-line-height-100); }
+.spectrum .panel .newrow .summary { margin: var(--spectrum-spacing-75) 0 0; font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-200); }
+.spectrum .panel .newrow .summary + .facts a { color: var(--spectrum-accent-content-color-default); text-decoration: none; }
+.spectrum .panel details.newex { margin-top: var(--spectrum-spacing-100); }
+.spectrum .panel details.newex > summary { cursor: pointer; color: var(--spectrum-accent-content-color-default); font-size: var(--spectrum-font-size-75); }
+.spectrum .panel details.newex > ul.examples { margin-top: var(--spectrum-spacing-50); }
+.spectrum .panel h3.waithead { margin-top: var(--spectrum-spacing-500); }
+.spectrum .panel .newrow.wait { padding: var(--spectrum-spacing-75) 0; }
+.spectrum .panel .newrow.wait > details > summary {
+  display: flex; align-items: center; gap: var(--spectrum-spacing-100);
+  min-height: var(--spectrum-component-height-100); cursor: pointer; list-style: none;
+}
+.spectrum .panel .newrow.wait > details > summary::-webkit-details-marker { display: none; }
+.spectrum .panel .newrow.wait > details > summary::before {
+  content: ''; flex: none; width: var(--spectrum-workflow-icon-size-50); height: var(--spectrum-workflow-icon-size-50);
+  background: var(--spectrum-neutral-subdued-content-color-default);
+  mask: var(--s2-icon-chevron) center / contain no-repeat; rotate: -90deg; transition: rotate var(--s2-ease);
+}
+.spectrum .panel .newrow.wait > details[open] > summary::before { rotate: 0deg; }
+.spectrum .panel .newrow.wait > details > summary .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spectrum .panel .newrow.wait > details > summary .nm b { font-weight: var(--spectrum-regular-font-weight); }
+.spectrum .panel .newrow.wait .waitbody { padding: var(--spectrum-spacing-100) 0 var(--spectrum-spacing-100) var(--spectrum-spacing-300); }
+.spectrum .panel .chip {
+  flex: none; padding: 0 var(--spectrum-spacing-75);
+  border-radius: var(--spectrum-corner-radius-100);
+  color: var(--spectrum-neutral-subdued-content-color-default); background: var(--spectrum-gray-100);
+  font-size: var(--spectrum-font-size-50); font-weight: var(--spectrum-bold-font-weight);
+  line-height: var(--spectrum-line-height-200); white-space: nowrap;
+}

@@ -433,7 +433,8 @@
 
   /**
    * The panel's docs and links rising fastest across customers (`rising`), each a row that puts it
-   * on the chart; nothing before the trends are in.
+   * on the chart: its label, what it is and its counts, its line and one badge; what counts as
+   * rising in the heading's title. Nothing before the trends are in.
    */
   function risingSection(ctx) {
     const list = rising(ctx);
@@ -443,8 +444,7 @@
       spike: x.spike,
       sub: `${x.fact.threads} threads, ${x.fact.orgs} customers`,
     }));
-    return `<section class="rising"><h3>Rising docs and links</h3>
-      <p class="hint">Docs, pull requests, endpoints and other links more customers' threads have now than before, or many at once in one week.</p>
+    return `<section class="rising"><h3 title="Docs, pull requests, endpoints and other links more customers' threads have now than before, or many at once in one week">Rising links <span class="sub">${rows.length}</span></h3>
       ${rows.length ? `<ol class="docs">${rows.join('')}</ol>` : '<p class="hint">None is rising across customers now.</p>'}</section>`;
   }
 
