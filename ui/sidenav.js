@@ -258,11 +258,13 @@ globalThis.SideNav = (() => {
 
   /**
    * Wires a sidebar's own controls in `root` (its groups, its lists, its sort button): `redraw()`
-   * after a change. The pages wire their rows (`data-sel`) and their filter themselves.
+   * after a change. A group held open (`aria-disabled`, what is picked is in it) does nothing.
+   * The pages wire their rows (`data-sel`) and their filter themselves.
    */
   function wire(root, redraw) {
     for (const b of root.querySelectorAll('[data-nav-group]')) {
       b.onclick = () => {
+        if (b.getAttribute('aria-disabled') === 'true') return;
         setOpen(b.dataset.navGroup, b.getAttribute('aria-expanded') !== 'true');
         redraw();
         root.querySelector(`[data-nav-group="${CSS.escape(b.dataset.navGroup)}"]`)?.focus();

@@ -25,7 +25,7 @@
  * What is quiet (under QUIET of the active channels, and nothing moving in it or under it) folds
  * behind one row at the end of its list, "+N quiet"; a list with a cap (CAP) shows its busiest
  * and folds the rest, "+N more". A fold of one is that one, and what is picked is never in one
- * (a layer that has it is open). A fold says what moved in it while it is shut (`moved`: how many
+ * (a layer that has it is open, and its header does nothing until the pick is elsewhere). A fold says what moved in it while it is shut (`moved`: how many
  * rising, how many declining or past their peak).
  */
 globalThis.TopicNav = (() => {
@@ -81,9 +81,11 @@ globalThis.TopicNav = (() => {
     key, label, kind, nodes, rows, title = '',
   }) {
     const has = nodes.some((n) => holds(ctx, n));
+    // Holding the pick, it stays open: its header does nothing (ui/sidenav.js `wire`), and says so.
+    const why = has ? 'It stays open while the selected row is in it.' : '';
     return {
       fold: {
-        key, label, kind, title, rows, count: nodes.length, moved: moved(ctx, nodes), open: has || ctx.isOpen(key), holds: has,
+        key, label, kind, title: [title, why].filter(Boolean).join('. '), rows, count: nodes.length, moved: moved(ctx, nodes), open: has || ctx.isOpen(key), holds: has,
       },
     };
   }

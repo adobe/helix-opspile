@@ -1428,6 +1428,8 @@ dialog.notifyhelp .apply { flex-wrap: wrap; }
 }
 .sidenav :is([aria-expanded="true"] > .chev, .chev[aria-expanded="true"]) { rotate: 0deg; }
 .sidenav .chev.none { visibility: hidden; }
+/* A group held open, as what is picked is in it: its header is no button for now. */
+.sidenav [data-nav-group][aria-disabled="true"] { cursor: default; }
 .sidenav button.chev { padding: 0; border: 0; border-radius: var(--spectrum-corner-radius-75); cursor: pointer; }
 .sidenav button.chev:hover { background: var(--spectrum-neutral-content-color-default); }
 .sidenav .navbadge {

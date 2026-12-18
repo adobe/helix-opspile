@@ -27,6 +27,7 @@ function load() {
       },
     },
     Intl,
+    CSS: { escape: (s) => String(s) },
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -106,6 +107,32 @@ describe('the sidebar of Teams, Customers and Topics', () => {
     assert.match(SideNav.meter(10, 10), /class="w10"/);
     assert.match(SideNav.meter(0, 10), /class="w0"/);
     assert.match(SideNav.meter(3, 0), /class="w0"/);
+  });
+
+  it('opens and folds a group on its header, but not one held open', () => {
+    const { SideNav, kept } = load();
+    const button = (attrs) => ({
+      dataset: { navGroup: attrs['data-nav-group'] },
+      getAttribute: (k) => attrs[k] ?? null,
+      focus: () => {},
+    });
+    const free = button({ 'data-nav-group': 'topics:layer:edge', 'aria-expanded': 'false' });
+    const held = button({ 'data-nav-group': 'topics:layer:code', 'aria-expanded': 'true', 'aria-disabled': 'true' });
+    const root = {
+      querySelectorAll: (sel) => (sel === '[data-nav-group]' ? [free, held] : []),
+      querySelector: () => null,
+    };
+    let drawn = 0;
+    SideNav.wire(root, () => {
+      drawn += 1;
+    });
+    free.onclick();
+    assert.equal(drawn, 1);
+    assert.equal(SideNav.isOpen('topics:layer:edge'), true);
+    // Held open (what is picked is in it): nothing kept, nothing drawn again.
+    held.onclick();
+    assert.equal(drawn, 1);
+    assert.equal(JSON.parse(kept.get('opspile.sidenav'))['open:topics:layer:code'], undefined);
   });
 
   it('counts the threads active in the last 30 days', () => {

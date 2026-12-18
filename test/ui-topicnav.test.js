@@ -172,6 +172,15 @@ describe('the sidebar of the Topics page (ui/topicnav.js)', () => {
     assert.deepEqual(edge.fold.moved, { up: 1, down: 0 });
     assert.deepEqual(names(edge.fold.rows), ['CDN one', 'CDN two']);
     assert.deepEqual(names(rest), ['Git host', 'Chat']);
+    assert.equal(edge.fold.open, false);
+    assert.doesNotMatch(edge.fold.title, /stays open/);
+    // Holding the pick, the layer is open whatever was kept, and says it stays so.
+    const pickedCtx = ctxOf(g, items, { catalog, sel: 'product:tech:cdn-two' });
+    const picked = TopicNav.lenses(pickedCtx, { areas: [], products: list });
+    const { fold } = picked.products.sections[1].rows[0];
+    assert.equal(fold.holds, true);
+    assert.equal(fold.open, true);
+    assert.match(fold.title, /^2 technologies of this layer of the stack\. It stays open while the selected row is in it\.$/);
     assert.deepEqual(names(lens.sections[2].rows), ['Thing']);
     // Without the catalog's layers, one list with a cap.
     const unlayered = ctxOf(g, items, { catalog: { ...catalog, layer: {} } });

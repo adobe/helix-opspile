@@ -506,7 +506,7 @@ function navRows() {
   const entry = (e, depth) => {
     if (e.node) return branch(e.node, depth);
     const f = e.fold;
-    const head = `<li class="navrow d${depth} navfold ${f.kind}"><button class="pick" data-nav-group="${esc(f.key)}" aria-expanded="${f.open}"${f.title ? ` title="${esc(f.title)}"` : ''}>
+    const head = `<li class="navrow d${depth} navfold ${f.kind}"><button class="pick" data-nav-group="${esc(f.key)}" aria-expanded="${f.open}"${f.holds ? ' aria-disabled="true"' : ''}${f.title ? ` title="${esc(f.title)}"` : ''}>
       <span class="chev" aria-hidden="true"></span><span class="nm">${esc(f.label)}</span>${f.open ? '' : movedMarks(f.moved)}</button></li>`;
     const inner = f.kind === 'layer' ? depth + 1 : depth;
     return head + (f.open ? f.rows.map((r) => entry(r, inner)).join('') : '');
