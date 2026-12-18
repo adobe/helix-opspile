@@ -103,7 +103,10 @@ import { SOUNDS } from '../src/sound.js';
 import { pwa } from '../src/pwa.js';
 import { consentHead, consentResponse } from '../src/oauth.js';
 import { releaseText } from '../src/agent/withheld.js';
-import { inboxHref, legacy as legacyAddress, pageOf } from '../src/address.js';
+import {
+  inboxHref, legacy as legacyAddress, pageOf, TALK_PATH, talkHref,
+} from '../src/address.js';
+import { talkSession } from '../src/talk.js';
 import { cleanPick } from '../src/rankevents.js';
 import { suggestMentions } from '../src/mention-match.js';
 import {
@@ -2843,6 +2846,12 @@ async function api(req, res, url) {
   }
   // What waits for Dana, on Inbox in the header (src/waiting.js): her threads with messages for
   // her she has not read, and the questions thread agents asked her.
+  // Talk (src/talk.js): a real Grok Voice session where XAI_API_KEY is set for the preview,
+  // else off, as the Worker without the key. The tools it calls work these fake data.
+  if (url.pathname === '/api/talk') {
+    const r = await talkSession(new Request('http://dev/api/talk', { method: req.method }), process.env);
+    return json(res, await r.json(), r.status);
+  }
   if (url.pathname === '/api/waiting') {
     if (as || NO_TEAM) {
       return json(res, { threads: [], questions: { open: 0, team: null } });
@@ -4865,6 +4874,11 @@ const server = createServer(async (req, res) => {
     await refreshBackend();
     if (url.pathname === '/') {
       res.writeHead(302, { location: '/inbox' }).end();
+      return;
+    }
+    // Talk (src/talk.js), as the Worker sends it on.
+    if (url.pathname === TALK_PATH) {
+      res.writeHead(302, { location: talkHref() }).end();
       return;
     }
     // The pages' addresses from before, as the Worker sends them on (src/address.js).

@@ -11,7 +11,9 @@
  */
 
 import { accessEmail } from './access.js';
-import { legacy as legacyAddress, pageOf } from './address.js';
+import {
+  legacy as legacyAddress, pageOf, TALK_PATH, talkHref,
+} from './address.js';
 import { leaseUpgrade } from './leaseroute.js';
 import { followed, Meter } from './cogs/meter.js';
 import { rollupCogs } from './cogs/rollup.js';
@@ -544,6 +546,10 @@ const handlers = {
     });
     if (apiResponse) {
       return apiResponse;
+    }
+    // Talk (src/talk.js): the inbox by voice, signed in as the inbox is.
+    if (pathname === TALK_PATH) {
+      return new Response(null, { status: 302, headers: { location: talkHref() } });
     }
     if (pathname === '/') {
       // People open the bare address; the inbox is what they are after.

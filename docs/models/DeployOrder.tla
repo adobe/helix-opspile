@@ -26,7 +26,7 @@
    commit (NewestLast), and no deploy moves production to an older commit (NeverBack).
 
    Code (compared with this model; `npm run models -- --stamp DeployOrder` after comparing again):
-     .github/workflows/ci.yml deploy 8e7dbb7b
+     .github/workflows/ci.yml deploy 842db7d9
 *)
 EXTENDS Naturals, FiniteSets
 
