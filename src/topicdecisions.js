@@ -456,6 +456,9 @@ export async function catalogWrites(env, team, change, io = KB_IO) {
       what: `Make ${old.entry.title} a Product of its own, ${change.name}`,
     };
   }
+  if (change.kind === 'keep') {
+    return { error: 'a keep is not applied: dismiss it', status: 400 };
+  }
   return { error: `a ${change.kind} is applied with the page's own actions`, status: 400 };
 }
 

@@ -422,6 +422,24 @@ describe('a person applies or dismisses it', () => {
     assert.equal((await post({ DB }, { ...member, readonly: true }, body, io)).status, 403);
   });
 
+  it('applies no keep: it is dismissed instead', async () => {
+    const DB = d1();
+    catalog(DB);
+    await runDecisions(envOf(DB), NOW);
+    const decision = { id: 1, input: { kind: 'feature', tech: 'vendorco/sites/delivery' } };
+    const checked = await checkDecision({ DB }, decision, {
+      summary: 'Leave it as it is.', change: { kind: 'keep', reason: 'It is the Feature itself.' },
+    });
+    await recordDecision({ DB }, decision, checked, new Date(NOW + 60000));
+    const io = memoryIo({ 'products/vendorco/sites.md': SITES });
+    const body = { key: 'feature:7:1', at: iso(NOW + 60000) };
+    const apply = await post({ DB }, member, { ...body, action: 'apply' }, io);
+    assert.deepEqual([apply.status, apply.body.error], [400, 'a keep is not applied: dismiss it']);
+    assert.equal(io.writes.length, 0);
+    assert.equal(DB.sqlite.prepare('SELECT deciding FROM topic_decisions WHERE id = 1').get().deciding, null);
+    assert.equal((await post({ DB }, member, { ...body, action: 'dismiss' }, io)).status, 200);
+  });
+
   it('applies nothing when a newer map came between its reads and its claim', async () => {
     const DB = d1();
     await ready(DB);
