@@ -2832,7 +2832,8 @@ and an unchanged thread is never labeled twice):
   threads none of them has (`split-area`), each with the level's evenness before and after, as
   rows of `topic_balance`, never files: `proposed`, for the prepared decisions' cron, once two maps
   in a row make it and nobody dismissed it (`topic_balance_dismissed`, POST
-  /api/topics/balance/dismiss) and no split or merge of its paths is open, decided in the batch.
+  /api/topics/balance/dismiss, by who may change the areas of its paths' teams) and no split or
+  merge of its paths is open, decided in the batch.
   A topic's split into parts under it stays the split's, its SPLIT_SHARE and SPLIT_THREADS
   multiplied by 2^(2P) of its siblings (`leanOf`). GET /api/topics/proposed lists them as `balance`,
   counts and paths only.

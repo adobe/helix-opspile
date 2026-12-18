@@ -29,7 +29,8 @@
      Redeliver(m) the job delivered again after its batch (the split's report not written yet):
                 read and stored again, at most MaxRedeliver times in all.
      Dismiss    a person, POST /api/topics/balance/dismiss: while a row of it exists, one batch
-                keeps the dismissal and, with FixRows, turns its rows no.
+                keeps the dismissal and, with FixRows, turns its rows no. One who may not change
+                the areas of its paths' teams is refused before it, and writes nothing.
      Open/Close a split or a merge of its paths opens, or closes.
 
    Timing: none assumed; every step may land between any two others.
@@ -44,7 +45,7 @@
      src/topicbalance.js previousBalance ada0ce3f
      src/topicbalance.js planBalance d9fc8811
      src/topicbalance.js BALANCE_STATE bbf3859f
-     src/topicbalance.js dismissBalance fa33d17e
+     src/topicbalance.js dismissBalance ea8d22ba
 *)
 EXTENDS Naturals, TLC
 
