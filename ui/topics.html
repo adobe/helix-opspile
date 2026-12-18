@@ -46,6 +46,8 @@
       <label class="s2-search"><input class="search" id="find" type="search" list="names" aria-label="Find topics, areas and products" title="Press Enter to compare on the chart. Separate terms with commas; ~ finds a phrase" autocomplete="off"></label>
       <datalist id="names"></datalist>
     </div>
+    <!-- Which list it shows: the areas or the products (ui/topicnav.js). -->
+    <div id="navLens" hidden></div>
     <div class="navlist" id="navList"><div class="navempty">Loading…</div></div>
     <div id="navFoot"></div>
   </nav>
@@ -68,6 +70,7 @@
 <script src="markdown.js"></script>
 <script src="sidenav.js"></script>
 <script src="topicgraph.js"></script>
+<script src="topicnav.js"></script>
 <script src="topicspace.js"></script>
 <script src="topicview.js"></script>
 <script src="trends.js"></script>

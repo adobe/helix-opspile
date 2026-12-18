@@ -3420,6 +3420,21 @@ there.
   it stays until × takes it off. **Clear** takes every line off, and so does × on the last one:
   the chart stays empty (an empty `tq`, kept in the address) until a pick or a search adds a
   line, instead of going back to those.
+- **The sidebar** (`ui/topicnav.js`, drawn by `ui/topics.js`) shows one of two lists, picked in a
+  SegmentedControl under its search field and kept per browser (`ui/sidenav.js` `lenses`):
+  **Areas** or **Products**, each with how many it has. Both are ranked by activity unless the
+  sort menu asks for names. A row has no number: a thin meter under its name shows its share of
+  the active channels against the busiest of the list, and its title has the share and the
+  thread count; its trend arrow stays. A group shut says what moved in it (↑ rising, ↓ declining
+  or peaked), and so does every fold. What is quiet (under 0.5% and nothing moving in it or under
+  it) folds behind one "+N quiet" row at the end of its list. Areas lists what is sorted into no
+  area ("Not in an area", `unsorted` of `ui/topicgraph.js`) apart, at the end. Products lists
+  Adobe's first (the graph's products under `adobe/`, and the catalog's portal ones), capped at
+  its busiest with the rest behind "+N more"; then the other companies', in their layers of the
+  stack (`src/stack.js`, the catalog's `layer`) when the catalog has two or more, each layer a
+  fold capped as well, a layer of one that one; then what the tech stack does not have. `GET
+  /api/topics` sends which technologies are Adobe's and their layers (`catalog`,
+  `src/topicsapi.js` `topicCatalog`). Searched or filtered, both lists are one, as before.
 - **Marks.** So that a change of the taxonomy is not read as a trend, the chart marks the weeks
   it changed (`events` of the data, src/topicpage.js `taxonomyEvents`): on a path's line, what
   happened to it or under it, a topic found by the inbox (`topic_writes`), confirmed

@@ -17,6 +17,7 @@ import {
 } from '../src/topicmap.js';
 import { topicPlaces } from '../src/topicspace.js';
 import { factOf, factWeights, MIN_WEIGHT } from '../src/factweights.js';
+import { TOPIC_NAV_PRODUCTS } from './dev-ui-fixtures.mjs';
 
 /**
  * The Topics page's made-up map for `npm run ui:dev` (`/inbox/topics`): what src/topicmap.js
@@ -177,6 +178,7 @@ const SUFFIXES = ['', ' again', ' on the staging site', ' for the new brand', ' 
 /** The map, as src/topicmap.js builds it (`buildTopicMap`'s `map`). */
 export function topicMapFixture(now = Date.now(), tech = []) {
   const rnd = random(4242);
+  const navRnd = random(2424);
   const pick = (list) => list[Math.floor(rnd() * list.length)];
   const people = Object.fromEntries(PEOPLE.map(([name], i) => [100 + i, name]));
   const theirs = {};
@@ -223,6 +225,12 @@ export function topicMapFixture(now = Date.now(), tech = []) {
       }
       for (const [name, p] of Object.entries(PRODUCTS[id] || {})) {
         if (rnd() < p) {
+          facts.push({ thread: key, value: name });
+        }
+      }
+      // The sidebar's (TOPIC_NAV_PRODUCTS), of their own draws.
+      for (const [name, p] of Object.entries(TOPIC_NAV_PRODUCTS[id] || {})) {
+        if (navRnd() < p) {
           facts.push({ thread: key, value: name });
         }
       }

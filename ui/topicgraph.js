@@ -110,7 +110,8 @@ globalThis.TopicGraph = (() => {
    * groups and children (`all`, by id), those drawn (`nodes`), the lines (`edges`:
    * `{ a, b, w }`), who is joined to whom (`neighbors`), the threads, and each topic's area
    * (`areas`). A node has its `family` (the kind), `one` (what it is, in a word), its `parent`
-   * (a group's id) or its `children` (a group's: ids), and `open` when it is a group opened.
+   * (a group's id) or its `children` (a group's: ids), and `open` when it is a group opened;
+   * `unsorted` when it is sorted into no area ("Not in an area", and of the clusters its topics).
    */
   function build(map, {
     team = '', shown, min = 1, open = [], teamName = (slug) => slug, members = null, tree = null,
@@ -190,13 +191,20 @@ globalThis.TopicGraph = (() => {
         if (!mine.length) {
           const none = group('tag', NONE, 'Not in an area', 'Area');
           none.stays = true;
+          none.unsorted = true;
           on.add(none);
         }
       } else {
         const area = areas[t.topic] || NONE;
         const tag = group('tag', area, area === NONE ? 'Not in an area' : map.tags[area] || area, 'Area');
+        const topic = child(tag, node('topic', t.topic, map.topics[t.topic]?.label || `Topic ${t.topic + 1}`, 'Topic'));
+        // "Not in an area", and its topics: one of them alone stands for it.
+        if (area === NONE) {
+          tag.unsorted = true;
+          topic.unsorted = true;
+        }
         on.add(tag);
-        on.add(child(tag, node('topic', t.topic, map.topics[t.topic]?.label || `Topic ${t.topic + 1}`, 'Topic')));
+        on.add(topic);
       }
       for (const p of Object.keys(t.staff || {})) {
         const slug = teamOf(p);

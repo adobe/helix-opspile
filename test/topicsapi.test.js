@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
+import { topicCatalog } from '../src/topicsapi.js';
 import { d1 } from './d1.js';
 import { gitServer, hasGit } from './git-server.js';
 
@@ -199,5 +200,29 @@ describe('the Topics page', { skip: !hasGit() && 'git is not installed' }, () =>
     } finally {
       await srv.close();
     }
+  });
+});
+
+describe('the sidebar\'s catalog (topicCatalog)', () => {
+  it('says which products are Adobe\'s and the layer of each, an id from before as it is now', async () => {
+    const DB = d1({ teams: [{ slug: 'admin', name: 'Admin' }, { slug: 'edge', name: 'Edge' }] });
+    DB.sqlite.exec(`DELETE FROM tech_stack;
+      INSERT INTO tech_stack (team, tech, name, description, portal, layer) VALUES
+        ('admin', 'adobe/sites/editor', 'Editor', 'x', 1, 'content'),
+        ('admin', 'adobe/sites', 'Sites', 'x', 0, NULL),
+        ('admin', 'cdn-one', 'CDN one', 'x', 0, NULL),
+        ('edge', 'cdn-one', 'CDN one', 'x', 0, 'edge'),
+        ('edge', 'git', 'Git host', 'x', 0, 'code'),
+        ('admin', 'git', 'Git host', 'x', 0, 'other');
+      INSERT INTO tech_moves (team, old, tech) VALUES ('admin', 'editor', 'adobe/sites/editor');`);
+    const c = await topicCatalog({ DB });
+    // The portal's, or one under adobe/; an old id as the one it moved to.
+    assert.deepEqual(c.adobe, ['adobe/sites', 'adobe/sites/editor', 'editor']);
+    // The admin team's layer first, else another team's.
+    assert.deepEqual(c.layer, {
+      'adobe/sites/editor': 'content', editor: 'content', 'cdn-one': 'edge', git: 'other',
+    });
+    assert.deepEqual(c.layers.map((l) => l.id), ['edge', 'site', 'content', 'code', 'commerce', 'martech', 'identity', 'other']);
+    assert.equal(c.layers[4].name, 'Commerce and data');
   });
 });

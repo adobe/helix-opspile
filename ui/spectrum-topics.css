@@ -466,6 +466,19 @@ p.trend { display: flex; align-items: center; }
 .spectrum .sidenav .trend.up { color: var(--spectrum-positive-visual-color); }
 .spectrum .sidenav .trend.down { color: var(--spectrum-negative-visual-color); }
 .spectrum .sidenav .trend.peak { color: var(--spectrum-neutral-subdued-content-color-default); }
+/* What moved in a group shut, or in a fold (ui/topicnav.js): how many rising, how many falling
+   or past their peak, as small Badges, positive and negative, subtle. */
+.spectrum .sidenav .navmoves { flex: none; display: inline-flex; gap: var(--spectrum-spacing-50); }
+.spectrum .sidenav .navmoved {
+  flex: none; padding: 0 var(--spectrum-spacing-75);
+  border-radius: var(--spectrum-corner-radius-full);
+  font-size: var(--spectrum-font-size-50); font-weight: var(--spectrum-bold-font-weight);
+  line-height: var(--spectrum-line-height-200); font-variant-numeric: tabular-nums;
+}
+.spectrum .sidenav .navmoved.up { color: var(--spectrum-positive-color-1000); background: var(--spectrum-positive-subtle-background-color-default); }
+.spectrum .sidenav .navmoved.down { color: var(--spectrum-negative-content-color-default); background: var(--spectrum-negative-subtle-background-color-default); }
+/* A fold of a list: "+N quiet" and "+N more" quiet, as a link is; a layer of the stack a row. */
+.spectrum .sidenav .navfold:is(.quiet, .more) .nm { color: var(--spectrum-neutral-subdued-content-color-default); font-size: var(--spectrum-font-size-75); }
 .spectrum .badge {
   padding: 0 var(--spectrum-spacing-75);
   border-radius: var(--spectrum-corner-radius-100);

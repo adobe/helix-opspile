@@ -49,11 +49,12 @@
  *
  * Under the graph, how much the channels talk about what is picked, week by week, and what else is
  * compared (ui/trendview.js, its global `TrendView`); in the sidebar on the left (ui/sidenav.js,
- * as Teams' and Customers'), the areas with their topics and the products with their features as
- * trees that fold and open as the graph's bubbles do (the same `open`), each with its share and
- * its trend: trending, declining or peaked. Its search field finds on the map too. The panel lists
- * the docs and links rising fastest across customers, and a topic's the docs and links its threads
- * share (src/topicmap.js `topicFacts`); a click puts one on the chart.
+ * as Teams' and Customers'), the areas with their topics or the products with their features, one
+ * list at a time (Areas | Products), as trees that fold and open as the graph's bubbles do (the
+ * same `open`), each with a meter of its share and its trend: trending, declining or peaked; the
+ * quiet folded at the end, and a group shut says what moved in it. Its search field finds on the
+ * map too. The panel lists the docs and links rising fastest across customers, and a topic's the
+ * docs and links its threads share (src/topicmap.js `topicFacts`); a click puts one on the chart.
  *
  * The topics are the tree's (GET /api/topics `tree`, src/topicpage.js): a bubble per area, topic
  * and part of the teams' files, by path, placed and named from the files, its threads Clef's
@@ -64,7 +65,8 @@
  * be done with them.
  *
  * The graph's data is ui/topicgraph.js (its global `TopicGraph`), its places ui/topicspace.js
- * (`TopicSpace`), its drawing ui/topicview.js (`TopicView`).
+ * (`TopicSpace`), its drawing ui/topicview.js (`TopicView`); the sidebar's two lists are
+ * ui/topicnav.js (`TopicNav`).
  */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -116,6 +118,9 @@ const state = {
   members: null,
   // The products' icons (GET /api/topics, src/techicon.js): by technology, and by product name.
   icons: { tech: {}, product: {} },
+  // Which products are Adobe's and the layer of each (GET /api/topics `catalog`), for the
+  // sidebar's Products (ui/topicnav.js); null when unknown.
+  catalog: null,
   q: {
     team: '', hide: [], sel: '', open: [], tl: '', only: '', view: '', drafts: false, map: '',
   },
@@ -436,41 +441,76 @@ function trendMark(it) {
   return `<span class="trend ${cls}" title="${esc(title)}">${mark}</span>`;
 }
 
+/** What moved in a fold, while it is shut: ↑ how many rising, ↓ how many falling or past a peak. */
+function movedMarks({ up, down }) {
+  if (!up && !down) return '';
+  return `<span class="navmoves">${up ? `<span class="navmoved up" title="${up} rising in it">↑${up}</span>` : ''}${down ? `<span class="navmoved down" title="${esc(`${down} declining or past ${down === 1 ? 'its' : 'their'} peak`)} in it">↓${down}</span>` : ''}</span>`;
+}
+
 /**
- * The areas with their topics and the products with their features, as the graph has them: a
- * group of one is that one, and a group opens and folds as its bubble does (`open`). Each with
- * its share of the active channels and its trend, the busiest first (or by name, the sort menu);
- * filtered (the footer), only what is trending, declining or peaked, the strongest first; found
- * (the search field), what is named so, wherever it is.
+ * The sidebar's rows (ui/topicnav.js): one of its two lists, Areas or Products (`lens`, kept in
+ * the browser), the areas with their topics, the products with their features, as the graph has
+ * them: a group of one is that one, and a group opens and folds as its bubble does (`open`).
+ * Each with a meter of its share of the active channels (of the busiest in the list; the share
+ * itself in its title) and its trend, the busiest first (or by name, the sort menu); a group shut
+ * with what moved in it. Filtered (the footer), only what is trending, declining or peaked, the
+ * strongest first; found (the search field), what is named so, wherever it is: one list of both.
+ * `{ html, lenses }`, the SegmentedControl's segments, or none for one list.
  */
 function navRows() {
   const g = state.graph;
   const moving = TrendView.moving(trendCtx());
   if (!moving) {
-    return `<div class="navempty">${TrendView.error ? `Trends: ${esc(TrendView.error)}` : 'Loading the trends…'}</div>`;
+    return { html: `<div class="navempty">${TrendView.error ? `Trends: ${esc(TrendView.error)}` : 'Loading the trends…'}</div>`, lenses: null };
   }
   const byName = SideNav.sortOf('topics') === 'name';
   const item = (n) => moving.items.get(n.id);
   const recent = (n) => item(n)?.stats.recent || 0;
-  const order = (list) => SideNav.rank(list, byName ? 'name' : 'activity', { activity: recent, name: (n) => n.label });
+  const name = (n) => n.label;
+  const order = (list) => SideNav.rank(list, byName ? 'name' : 'activity', { activity: recent, name });
   // A group of more than one, or a file's with any (the tree's areas and topics, `stays`).
   const shows = (n) => Boolean(n.children) && (n.children.length > 1 || (Boolean(n.stays) && n.children.length > 0));
+  const kids = (n) => (n.children || []).map((id) => g.all.get(id)).filter(Boolean);
+  const nav = {
+    graph: g,
+    item,
+    activity: recent,
+    order,
+    busiest: (list) => SideNav.rank(list, 'activity', { activity: recent, name }),
+    byName,
+    catalog: state.catalog,
+    sel: state.q.sel,
+    isOpen: SideNav.isOpen,
+  };
+  // What the meters measure against: the busiest of the list on screen.
+  let max = 0;
   const row = (n, depth, sub = '') => {
     const it = item(n);
     const few = n.type === 'topic' && n.threads.length && tagged(n.threads) / n.threads.length < 0.25;
-    const share = it ? TrendView.pct(100 * it.stats.share) : '–';
+    const share = it ? TrendView.pct(100 * it.stats.share) : '';
     const title = [n.label, n.one, plural(n.threads.length, 'thread'), few && 'few threads tagged',
-      it && `${share} of active channels in the last ${Trends.RECENT} weeks`].filter(Boolean).join(', ');
-    const chev = depth < 2 && shows(n)
+      share && `${share} of active channels in the last ${Trends.RECENT} weeks`].filter(Boolean).join(', ');
+    const folds = depth < 2 && shows(n);
+    const chev = folds
       ? `<button class="chev" data-fold="${esc(n.id)}" aria-expanded="${Boolean(n.open)}" aria-label="${n.open ? 'Fold' : 'Open'} ${esc(n.label)}"></button>`
       : '<span class="chev none" aria-hidden="true"></span>';
     return `<li class="navrow d${depth}${state.q.sel === n.id ? ' on' : ''}">${chev}<button class="pick" data-sel="${esc(n.id)}" title="${esc(title)}"${state.q.sel === n.id ? ' aria-current="true"' : ''}>
       ${nodeMark(n)}<span class="nm">${esc(n.label)}${n.draft ? ' <span class="sub">draft</span>' : ''}${sub ? ` <span class="sub">${esc(sub)}</span>` : ''}</span>
-      ${trendMark(it)}<span class="n">${share}</span></button></li>`;
+      ${trendMark(it)}${folds && !n.open ? movedMarks(TopicNav.moved(nav, kids(n))) : ''}${SideNav.meter(it?.stats.share || 0, max)}</button></li>`;
   };
   // Opened, a group's children under it, and theirs under them (a topic's parts, on the tree).
-  const tree = (roots, depth = 0) => order(roots).map((n) => row(n, depth) + (shows(n) && n.open
-    ? tree(n.children.map((id) => g.all.get(id)).filter(Boolean), depth + 1) : '')).join('');
+  const branch = (n, depth) => row(n, depth) + (shows(n) && n.open
+    ? order(kids(n)).map((k) => branch(k, depth + 1)).join('') : '');
+  // A fold of the list's (its quiet ones, the rest past its cap, a layer of the stack): what is
+  // in it at the depth it is, a layer's one deeper.
+  const entry = (e, depth) => {
+    if (e.node) return branch(e.node, depth);
+    const f = e.fold;
+    const head = `<li class="navrow d${depth} navfold ${f.kind}"><button class="pick" data-nav-group="${esc(f.key)}" aria-expanded="${f.open}"${f.holds ? ' aria-disabled="true"' : ''}${f.title ? ` title="${esc(f.title)}"` : ''}>
+      <span class="chev" aria-hidden="true"></span><span class="nm">${esc(f.label)}</span>${f.open ? '' : movedMarks(f.moved)}</button></li>`;
+    const inner = f.kind === 'layer' ? depth + 1 : depth;
+    return head + (f.open ? f.rows.map((r) => entry(r, inner)).join('') : '');
+  };
   const all = [...g.all.values()];
   // What it is in, or what is in it: two of the same name (the product Commerce, its feature
   // Commerce) are told apart.
@@ -486,8 +526,9 @@ function navRows() {
       && (!found || n.label.toLowerCase().includes(found)));
     // Trending and the like are the strongest first already; what is found, the busiest.
     if (byName || !state.q.tl) listed = order(listed);
+    max = Math.max(0, ...listed.map((n) => item(n)?.stats.share || 0));
     const none = found ? 'Nothing is named so.' : `Nothing ${esc(state.q.tl)} now.`;
-    return `<ul class="navtree">${listed.map((n) => row(n, 0, parentOf(n))).join('') || `<li class="navempty">${none}</li>`}</ul>`;
+    return { html: `<ul class="navtree">${listed.map((n) => row(n, 0, parentOf(n))).join('') || `<li class="navempty">${none}</li>`}</ul>`, lenses: null };
   }
   // The groups of more than one, and what is in none (a group of one is its one).
   const rootsOf = (group, leaf) => all.filter((n) => (n.type === group && shows(n))
@@ -495,9 +536,14 @@ function navRows() {
   // On the tree, every area, with topics or none; of the clusters, the areas with any.
   const areas = g.tree ? all.filter((n) => n.type === 'tag')
     : rootsOf('tag', 'topic').filter((n) => n.type !== 'tag' || n.children.length);
-  const made = rootsOf('product', 'product');
-  return `${SideNav.head('Areas and topics')}<ul class="navtree">${tree(areas)}</ul>
-    ${SideNav.head('Products and features')}<ul class="navtree">${tree(made) || '<li class="navempty">No products yet.</li>'}</ul>`;
+  const lists = TopicNav.lenses(nav, { areas, products: rootsOf('product', 'product') });
+  const lens = SideNav.lensOf('topics', TopicNav.LENSES.map((l) => l.id));
+  const list = lists[lens];
+  ({ max } = list);
+  const empty = { areas: 'No areas yet.', products: 'No products yet.' }[lens];
+  const html = list.sections.map((sec) => `${sec.head ? SideNav.head(sec.head) : ''}<ul class="navtree">${sec.rows.map((e) => entry(e, 0)).join('')}</ul>`).join('')
+    || `<div class="navempty">${empty}</div>`;
+  return { html, lenses: TopicNav.LENSES.map((l) => ({ ...l, count: lists[l.id].count })) };
 }
 
 /** Draws the sidebar: its rows, and its footer (what it shows, how it is sorted). */
@@ -520,7 +566,16 @@ function renderNav() {
     $('navFoot').innerHTML = '';
     return;
   }
-  SideNav.fill($('navList'), navRows());
+  // A pick in the other list (on the map, or a link) shows that list.
+  if (state.q.sel !== renderNav.sel) {
+    renderNav.sel = state.q.sel;
+    const lens = TopicNav.lensOf(state.graph.all.get(state.q.sel));
+    if (lens) SideNav.setLens('topics', lens);
+  }
+  const { html, lenses } = navRows();
+  $('navLens').innerHTML = lenses ? SideNav.lenses('topics', lenses) : '';
+  $('navLens').hidden = !lenses;
+  SideNav.fill($('navList'), html);
   const tl = LISTS.find((l) => l.id === state.q.tl) || LISTS[0];
   $('navFoot').innerHTML = SideNav.foot('topics', { filter: { label: tl.id ? tl.label : 'All trends', on: Boolean(tl.id) } });
   $('navFoot').querySelector('[data-nav-sort]').dataset.detail = 'share of channels';
@@ -1710,6 +1765,7 @@ async function load() {
     state.teams = body.teams || {};
     state.members = body.members || null;
     state.icons = body.icons || { tech: {}, product: {} };
+    state.catalog = body.catalog || null;
     state.tree = body.tree || null;
     state.clusters = body.clusters || {};
     state.coverage = body.coverage || null;
