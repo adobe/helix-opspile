@@ -11,14 +11,13 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { AGENT_TOOLS } from '../src/agent/agenttools.js';
 import { GLOBAL_SERVERS } from '../src/agent/globals.js';
 import { DEFAULT_IMAGE } from '../src/agent/image.js';
-import { d1 } from './d1.js';
+import { d1, migration } from './d1.js';
 
-const MIGRATION = readFileSync(new URL('../migrations/0168_tool_defaults.sql', import.meta.url), 'utf8');
+const MIGRATION = migration('tool_defaults');
 
 describe('the tools\' defaults (migration 0168)', () => {
   it('are those of a new team: membership, local_browser and slack_channels too, on slicc', () => {

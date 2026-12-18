@@ -11,9 +11,9 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { AUTO_HOURLY } from '../src/portal/integration-auto.js';
+import { migration, PORTAL } from './d1.js';
 import { quiet } from './fakes.js';
 import {
   ADA, ADMIN, BO, MANAGER, now, ORG, OTHER_ORG, setup, viewer, world,
@@ -272,7 +272,7 @@ describe('auto-approval of an onboarded organization', () => {
     w.db.sqlite.exec(`UPDATE integration_actors SET verified_email = (SELECT bound_email
       FROM integration_members m WHERE m.actor = integration_actors.actor)`);
     w.db.sqlite.exec('UPDATE integration_members SET bound_email = NULL');
-    w.db.sqlite.exec(readFileSync(new URL('../portal/migrations/0011_member_bound_email.sql', import.meta.url), 'utf8')
+    w.db.sqlite.exec(migration('member_bound_email', PORTAL)
       .split('\n').filter((l) => !/^(ALTER| {2}CHECK)/.test(l)).join('\n'));
     assert.deepEqual(w.db.rows('SELECT bound_email FROM integration_members'), [{ bound_email: 'ada@mill.example' }]);
     const other = await w.token({ profile: { ownerOrg: null, email: 'ada@elsewhere.example' } });

@@ -20,8 +20,8 @@ comments and Markdown: wrap them at 100 yourself.
   redelivery, retries, leases, cron, concurrent tabs, Durable Objects. It comes in the same PR,
   with a failing `Broken` config and a [docs/STATE-MACHINES.md](docs/STATE-MACHINES.md) entry.
   Compare the model with the code before `npm run models -- --stamp`.
-- **Migration numbers collide.** After merging main, check `migrations/` and
-  `portal/migrations/` for your number again.
+- **New migration:** `npm run migration -- <name>` (`--portal`, `--signals`) names it by the time.
+  Never rename or edit a merged one. CI's check says when to `--restamp` yours (README).
 - **A UI change gets its case in `scripts/dev-ui-fixtures.mjs`.** Take PR screenshots from
   `npm run ui:dev`, not production, with `gh pr create --attach '<file>#<alt>'`.
 

@@ -10,20 +10,30 @@
  * governing permissions and limitations under the License.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { listMigrations, migrationSql, nameOf } from '../scripts/migrationfiles.mjs';
 
-const MIGRATIONS = new URL('../migrations/', import.meta.url);
+export const MIGRATIONS = new URL('../migrations/', import.meta.url);
 
 /** The customer portal's own database (portal/migrations): `d1({ migrations: PORTAL })`. */
 export const PORTAL = new URL('../portal/migrations/', import.meta.url);
+
+/** The signals database (signals/migrations): `d1({ migrations: SIGNALS })`. */
+export const SIGNALS = new URL('../signals/migrations/', import.meta.url);
+
+/**
+ * The SQL of one migration, by its name without its number (`migration('tool_defaults')`), so
+ * a test that runs it again does not name a number that may change before it merges.
+ */
+export const migration = (name, dir = MIGRATIONS) => migrationSql(name, dir);
 
 /**
  * A D1-shaped wrapper around an in-memory SQLite database with the real migrations
  * applied, so tests run the same SQL as production.
  */
 export function d1({
-  rules = [], people = [], teams = [], migrations = MIGRATIONS,
+  rules = [], people = [], teams = [], migrations = MIGRATIONS, before,
 } = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
@@ -33,7 +43,14 @@ export function d1({
     db.limits.likePatternLength = 50;
     db.limits.compoundSelect = 5;
   }
-  for (const file of readdirSync(migrations).filter((f) => f.endsWith('.sql')).sort()) {
+  // In the order `cf d1 migrations apply` runs them (scripts/migrationfiles.mjs).
+  // `before`: only those before the one of that name (to test that one on the data before it).
+  const files = listMigrations(migrations);
+  const end = before === undefined ? files.length : files.findIndex((f) => nameOf(f) === before);
+  if (end < 0) {
+    throw new Error(`no migration named ${before}`);
+  }
+  for (const file of files.slice(0, end)) {
     db.exec(readFileSync(new URL(file, migrations), 'utf8'));
   }
   const insert = (table, row) => {

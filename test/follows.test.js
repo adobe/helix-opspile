@@ -11,7 +11,6 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   api, inbox, searchInbox, thread,
@@ -26,7 +25,7 @@ import {
   inPersonalInbox, mayPost, mayReply, maySee, mayWork, recipients, roomsOf, teamsOf,
 } from '../src/shares.js';
 import { accessibleRepos } from '../src/agent/repos.js';
-import { d1 } from './d1.js';
+import { d1, migration } from './d1.js';
 import { fakeBucket } from './fakes.js';
 
 // Made-up people, teams, channels and customers only.
@@ -135,7 +134,7 @@ describe('following technologies', () => {
       INSERT INTO labels (thread, labeled_through, model, labeled_at, tech)
         VALUES ('old', '${AT}', 'x', '${AT}', NULL), ('none', '${AT}', 'x', '${AT}', '{}'),
           ('two', '${AT}', 'x', '${AT}', '{"ue":0.91,"eds":1}')`);
-    const sql = readFileSync(new URL('../migrations/0072_tech_follows.sql', import.meta.url), 'utf8');
+    const sql = migration('tech_follows');
     e.DB.sqlite.exec(/INSERT OR IGNORE INTO thread_tech[^;]+;/.exec(sql)[0]);
     assert.deepEqual(e.DB.sqlite.prepare('SELECT thread, tech, p FROM thread_tech ORDER BY thread, tech').all()
       .map((r) => ({ ...r })), [

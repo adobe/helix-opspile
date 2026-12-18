@@ -33,6 +33,7 @@
     "topics:teams": "node scripts/topic-team-measure.mjs",
     "truth": "node scripts/truth.mjs",
     "models": "node scripts/models.mjs",
+    "migration": "node scripts/migrations.mjs",
     "build": "node scripts/ui-markdown.mjs",
     "prelint": "npm run build --silent",
     "pretest": "npm run build --silent",

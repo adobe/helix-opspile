@@ -11,7 +11,6 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import {
   before, beforeEach, describe, it,
 } from 'node:test';
@@ -19,7 +18,7 @@ import { accessEmail, resetKeyCache } from '../src/access.js';
 import { api, inbox, viewer } from '../src/api.js';
 import { advanceWatermark, indexMessage, recordMentions } from '../src/threads.js';
 import { waitingFor } from '../src/waiting.js';
-import { d1 } from './d1.js';
+import { d1, migration } from './d1.js';
 
 // A throwaway key pair and made-up team domain, audience and people.
 const TEAM = 'https://example.cloudflareaccess.com';
@@ -462,7 +461,7 @@ describe('personal view', () => {
     const count = async () => Object.fromEntries((await inbox({ DB }, me, null, { personal: true }))
       .threads.map((t) => [t.thread, [t.unread, t.unreadForYou]]));
     assert.deepEqual(await count(), { old: [true, 1], behind: [true, 1] });
-    DB.sqlite.exec(readFileSync(new URL('../migrations/0121_read_past_bot_replies.sql', import.meta.url), 'utf8'));
+    DB.sqlite.exec(migration('read_past_bot_replies'));
     assert.deepEqual(await count(), { old: [false, 0], behind: [true, 1] });
     const marks = DB.sqlite.prepare('SELECT thread, read_at FROM watermarks WHERE person = 1 ORDER BY thread').all();
     assert.deepEqual(marks.map((w) => [w.thread, w.read_at]), [['behind', at(3)], ['old', at(2)]]);

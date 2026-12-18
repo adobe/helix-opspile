@@ -11,12 +11,11 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import {
   afterEach, beforeEach, describe, it,
 } from 'node:test';
 import { getChannel, resetSlackDomains, slackShared } from '../src/lookup.js';
-import { d1 } from './d1.js';
+import { d1, migration } from './d1.js';
 
 // Made-up channels only.
 const NOW = Date.parse('2026-11-20T12:00:00Z');
@@ -94,7 +93,7 @@ describe('a Slack lookup', () => {
     put.run('slack', 'C1', 'A &amp;lt; B &lt;-&gt; C &amp; D');
     put.run('slack', 'C2', 'plain');
     put.run('teams', 'C3', 'A &amp; B');
-    db.sqlite.exec(readFileSync(new URL('../migrations/0135_slack_topic_text.sql', import.meta.url), 'utf8'));
+    db.sqlite.exec(migration('slack_topic_text'));
     const rows = db.sqlite.prepare('SELECT channel_id, topic, fetched_at, checked_at FROM channels ORDER BY channel_id').all()
       .map((r) => ({ ...r }));
     assert.deepEqual(rows, [

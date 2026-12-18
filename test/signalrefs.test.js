@@ -11,7 +11,6 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 import { api } from '../src/api.js';
@@ -21,11 +20,10 @@ import { FEED_KINDS, pollFeed } from '../src/signalkinds.js';
 import {
   conceptSignals, indexSignalRefs, signalDiscovery, syncSignalRefs,
 } from '../src/signalrefs.js';
-import { d1 } from './d1.js';
+import { d1, migration, SIGNALS as SIGNALS_DIR } from './d1.js';
 import { fakeRepo } from './fakes.js';
 import { gitServer, hasGit } from './git-server.js';
 
-const migrations = new URL('../signals/migrations/', import.meta.url);
 const product = 'products/vendor/cdn.md';
 const area = 'product-areas/publishing.md';
 const site = 'sites/main.md';
@@ -49,7 +47,7 @@ const viewer = (slug) => ({
 
 function world(repos) {
   const DB = d1({ teams: [{ slug: 'ops', name: 'Operations' }, { slug: 'admin', name: 'Admin' }] });
-  const SIGNALS = d1({ migrations });
+  const SIGNALS = d1({ migrations: SIGNALS_DIR });
   for (const repo of Object.keys(repos)) {
     const [, kind, slug] = repo.split('-');
     DB.sqlite.prepare(`INSERT INTO knowledge_bases (repo, kind, slug, created_at)
@@ -150,7 +148,7 @@ describe('feed declarations', () => {
   it('upgrades a populated signals DB without deleting items, leases or the uniqueness guard', () => {
     const db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys = ON');
-    db.exec(readFileSync(new URL('0001_signals.sql', migrations), 'utf8'));
+    db.exec(migration('signals', SIGNALS_DIR));
     db.exec(`INSERT INTO sources (id, scope, kind, name, url, enabled, created_at, updated_at,
         lease, leased_until, etag, modified, cursor, error)
       VALUES ('s', 'team:ops', 'rss', 'Feed', 'https://status.example/', 0, 'a', 'b',
@@ -159,7 +157,7 @@ describe('feed declarations', () => {
     const rows = () => db.prepare(`SELECT s.*, i.kind AS item_kind, i.ref, i.grp, i.seen_at
       FROM sources s JOIN items i ON i.source = s.id`).all();
     const before = rows();
-    db.exec(readFileSync(new URL('0002_connector_kinds.sql', migrations), 'utf8'));
+    db.exec(migration('connector_kinds', SIGNALS_DIR));
     assert.deepEqual(rows(), before);
     const insert = db.prepare(`INSERT INTO sources (id, scope, kind, name, url, created_at, updated_at)
       VALUES ('b', 'team:ops', 'releases', 'New', ?, 'a', 'b')`);

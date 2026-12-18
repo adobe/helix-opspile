@@ -1631,6 +1631,21 @@ Artifacts and Workers Observability; it expires after a year) and `CLOUDFLARE_AC
 reads the plain-text vars from the secrets of the same name. Migrations must be additive,
 because they run before the new code is live.
 
+**Migrations** (`migrations/`, `portal/migrations/`, `signals/migrations/`) are named by the UTC
+time they were made: `npm run migration -- <name>` (`--portal` or `--signals` for the other two
+databases) writes `<YYYYMMDDHHMMSS>_<name>.sql`, so branches never pick the same number. The
+older ones keep their `0001_` to `0171_`, which sort first. `cf d1 migrations apply` records
+each migration it ran by its file name, and runs every file it has not recorded, by number and
+then name (scripts/migrationfiles.mjs). So a merged migration is never renamed (production
+would run it again) nor changed (a new database would run what production did not). A branch's
+migration can also sort before one that merged after the branch was made: production runs it
+after that one, the tests and `ui:dev` before it. CI's `test` job runs
+`npm run migration -- --check <base>`, which refuses a merged migration renamed, changed or
+gone, and a new one that sorts before one of the base's and shares a table with it that either
+writes. `npm run migration -- --restamp <file>` gives an unmerged one the time now. Tests find
+a migration by its name, not its number: `migration('tool_defaults')` and
+`d1({ before: 'tool_defaults' })` in test/d1.js.
+
 **D1 read replication** is a setting of the database, not of the deploy: `cf d1 update <database
 id> --read-replication-mode auto` (or the dashboard's D1 settings) turns it on, `disabled` off.
 The inbox's reads (`GET /api/*`) then run at the nearest copy of the database, in a D1 session
