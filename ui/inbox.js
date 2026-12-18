@@ -15643,6 +15643,8 @@ function wireLightbox() {
 }
 
 async function registerTools() {
+  // Talk (ui/talk.js): the same tools, for the voice agent of /talk.
+  globalThis.Talk?.tools(WEBMCP_TOOLS);
   const mc = document.modelContext || navigator.modelContext;
   if (!mc?.registerTool) return;
   for (const tool of WEBMCP_TOOLS) {

@@ -218,6 +218,9 @@ const SECRETS = [
   // secrets, uploaded with the version as above.
   ...(process.env.CLICKHOUSE_CLOUD_ORG
     ? ['CLICKHOUSE_CLOUD_KEY_ID', 'CLICKHOUSE_CLOUD_KEY_SECRET'] : []),
+  // Talk's xAI key (src/talk.js), optional: a repository secret, uploaded with the version
+  // like WEBIQ_API_KEY; declared where it is set at deploy.
+  ...(process.env.XAI_API_KEY ? ['XAI_API_KEY'] : []),
   // The FluffyJaws service app's client secret, where one is configured.
   ...(process.env.FLUFFYJAWS_SERVICE_CLIENT_ID ? ['FLUFFYJAWS_SERVICE_SECRET'] : []),
 ];

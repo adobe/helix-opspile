@@ -39,6 +39,7 @@ import writingJs from '../ui/writing.js' with { type: 'text' };
 import stackJs from '../ui/stack.js' with { type: 'text' };
 import notifyHelpJs from '../ui/notifyhelp.js' with { type: 'text' };
 import tourJs from '../ui/tour.js' with { type: 'text' };
+import talkJs from '../ui/talk.js' with { type: 'text' };
 import followJs from '../ui/follow.js' with { type: 'text' };
 import followSuggestJs from '../ui/followsuggest.js' with { type: 'text' };
 import searchNamesJs from '../ui/searchnames.js' with { type: 'text' };
@@ -92,6 +93,7 @@ export const SCRIPTS = {
   'stack.js': stackJs,
   'notifyhelp.js': notifyHelpJs,
   'tour.js': tourJs,
+  'talk.js': talkJs,
   'follow.js': followJs,
   'followsuggest.js': followSuggestJs,
   'searchnames.js': searchNamesJs,

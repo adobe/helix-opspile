@@ -29,7 +29,7 @@
  *                                                      hand (Personal's pick; none: All recent)
  *       &unread=1&q=<search>&in=<name>&as=<person>
  *       #m=<message>&at=<message>                      the message in focus, the one at the top
- *       #compose  #tour  #notify=help
+ *       #compose  #tour  #notify=help  #talk           …, Talk's voice panel (`/talk` goes there)
  *   /inbox/admin/teams[/<team>[/<section>[/<file>]]]   Teams: a team, a section of its page
  *   /inbox/admin/customers[/<org>[/<section>[/…]]]     Customers, the same
  *   /inbox/admin/{teams,customers}/_review[/<queue>[/…]]   their Review, a queue, an entry
@@ -197,6 +197,13 @@ export function threadHref({
     team, thread, org, hash: message ? { m: message } : null,
   })}`;
 }
+
+/**
+ * Where `/talk` goes: your view with Talk's voice panel (ui/talk.js). Under /inbox, so the inbox's
+ * Access application signs people in; `/talk` itself is outside it.
+ */
+export const TALK_PATH = '/talk';
+export const talkHref = () => inboxHref({ hash: { talk: '' } });
 
 /** Whether `pathname` is the inbox's page (`/inbox`, your view, a team's). */
 export const isInbox = (pathname) => /^\/inbox\/?$/.test(pathname)

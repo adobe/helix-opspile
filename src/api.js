@@ -14,6 +14,7 @@ import { isSignin, noteSignin, notePost } from './usage.js';
 import { accessEmail } from './access.js';
 import { admitted, personWhere, withName } from './inboxperson.js';
 import { leasePolicy } from './agent/leasepolicy.js';
+import { talkSession } from './talk.js';
 import { admin, followOrg, STAFF_ROUTES } from './admin.js';
 import { changeFollow, followState } from './following.js';
 import { kbAdmin } from './kbadmin.js';
@@ -1589,6 +1590,14 @@ async function route(request, env, url, {
       return saveSettings(env, me, await request.json().catch(() => null));
     }
     return json({ error: 'GET or PUT' }, 405);
+  }
+  // Talk (src/talk.js): a client secret for one Grok Voice connection of the page, which works
+  // the inbox through its own tools, as them. Adobe's people only.
+  if (url.pathname === '/api/talk') {
+    if (!internal(env, me)) {
+      return json({ error: 'Talk is for Adobe\'s people' }, 403);
+    }
+    return talkSession(request, env);
   }
   // The Topics page's trends (src/trends.js), for every internal user, as the map.
   if (url.pathname.startsWith('/api/topics/trends')) {

@@ -3714,3 +3714,33 @@ main.simple .fr:hover .fmk .mk, main.simple .fr .fmk:focus-within .mk { opacity:
 .spectrum main.simple .fr .mk:hover { color: var(--spectrum-neutral-content-color-hover); }
 .spectrum main.simple .fr.quiet .lab:not(.new) { color: var(--spectrum-neutral-subdued-content-color-default); }
 main.simple .fr.quiet:not(:has(.lab.new)) .logo { opacity: 0.5; }
+
+/* Talk (ui/talk.js): the inbox by voice, a panel at the bottom left, over the filters. */
+.talk { position: fixed; z-index: 12; left: var(--spectrum-spacing-300); bottom: calc(var(--spectrum-spacing-300) + var(--safe-bottom));
+  width: min(calc(var(--spectrum-spacing-100) * 48), calc(100vw - 2 * var(--spectrum-spacing-300))); display: flex; flex-direction: column;
+  background: var(--card); color: var(--ink); border: var(--spectrum-border-width-100) solid var(--line); border-radius: var(--spectrum-corner-radius-large-default);
+  box-shadow: 0 calc(var(--spectrum-spacing-50) + var(--spectrum-spacing-75)) var(--spectrum-spacing-400) var(--spectrum-transparent-black-400); }
+.talk.live { border-color: var(--spectrum-accent-visual-color); }
+.talk-head { display: flex; align-items: center; gap: var(--spectrum-spacing-100); padding: var(--spectrum-spacing-100) var(--spectrum-spacing-100) var(--spectrum-spacing-100) var(--spectrum-spacing-200); }
+.talk-head b { font-size: var(--spectrum-font-size-200); }
+.talk-status { flex: 1; min-width: 0; font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.talk.live .talk-head b::before { content: ""; display: inline-block; width: var(--spectrum-spacing-100); height: var(--spectrum-spacing-100); margin-inline-end: var(--spectrum-spacing-75);
+  border-radius: 50%; background: var(--spectrum-negative-visual-color); animation: talk-pulse calc(4 * var(--spectrum-animation-duration-300)) ease-in-out infinite; }
+@keyframes talk-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .talk.live .talk-head b::before { animation: none; } }
+.talk-go { min-height: var(--spectrum-component-height-100); padding: 0 var(--spectrum-component-pill-edge-to-text-100); border-radius: calc(var(--spectrum-component-height-100) / 2);
+  border: var(--spectrum-border-width-200) solid var(--spectrum-gray-400); background: none; color: var(--ink); font: inherit; font-weight: var(--spectrum-bold-font-weight); cursor: pointer; }
+.talk-go.send { border-color: transparent; background: var(--spectrum-accent-background-color-default); color: var(--spectrum-white); }
+.talk-go.send:hover { background: var(--spectrum-accent-background-color-hover); }
+.talk-close { border: 0; background: none; color: var(--spectrum-neutral-subdued-content-color-default); font: inherit; cursor: pointer;
+  padding: var(--spectrum-spacing-75); border-radius: var(--spectrum-corner-radius-100); }
+.talk-close:hover { color: var(--spectrum-neutral-content-color-hover); background: var(--spectrum-gray-200); }
+.talk-log { list-style: none; margin: 0; padding: 0 var(--spectrum-spacing-200); max-height: calc(var(--spectrum-spacing-100) * 32); overflow-y: auto; font-size: var(--spectrum-font-size-100); }
+.talk-log:not(:empty) { padding-bottom: var(--spectrum-spacing-200); border-top: var(--spectrum-border-width-100) solid var(--line); }
+.talk-log li { display: flex; gap: var(--spectrum-spacing-100); padding-top: var(--spectrum-spacing-100); }
+.talk-who { flex: none; width: calc(var(--spectrum-spacing-100) * 5); font-weight: var(--spectrum-bold-font-weight); color: var(--spectrum-neutral-subdued-content-color-default); }
+.talk-text { min-width: 0; overflow-wrap: anywhere; }
+.talk-agent .talk-who { color: var(--spectrum-accent-content-color-default); }
+.talk-tool { font-size: var(--spectrum-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.talk-tool .talk-text { font-family: var(--spectrum-code-font-family-stack); }
+.talk-tool.failed .talk-text, .talk-error .talk-text { color: var(--spectrum-negative-content-color-default); }
