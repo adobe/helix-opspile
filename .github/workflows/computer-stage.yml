@@ -88,6 +88,7 @@ on:
       - 'src/individual.js'
       - 'src/isolatecache.js'
       - 'src/invite.js'
+      - 'src/judgements.js'
       - 'src/kb.js'
       - 'src/kbaccess.js'
       - 'src/kbchat.js'

@@ -17,6 +17,7 @@
  * thread row is recomputed from all of its messages, and a watermark only moves forward.
  */
 
+import { checkJudgement } from './judgements.js';
 import { QUOTE_HEAD, quotesAsText } from './markdown.js';
 
 export const TITLE_MAX = 140;
@@ -597,6 +598,15 @@ export async function replaceReactions(db, { thread, message }, reactions) {
     // eslint-disable-next-line no-await-in-loop
     await db.prepare(`INSERT OR IGNORE INTO reactions (message, thread, emoji, user_key, at)
       VALUES (?, ?, ?, ?, ?)`).bind(message, thread, r.emoji, r.userKey, r.at || null).run();
+    // A ✅ with its time, kept as a judgement (src/judgements.js). A snapshot does not say when
+    // one was taken off: only a reaction event does.
+    const judged = r.at && checkJudgement(db, {
+      thread, message, emoji: r.emoji, userKey: r.userKey, at: r.at,
+    });
+    if (judged) {
+      // eslint-disable-next-line no-await-in-loop
+      await judged.run();
+    }
   }
 }
 
@@ -610,6 +620,14 @@ export async function applyReaction(db, {
 }) {
   if (!emoji) {
     return;
+  }
+  // A ✅ put on or taken off, kept as a judgement (src/judgements.js) before the reaction's row
+  // changes; the same event again writes nothing.
+  const judged = checkJudgement(db, {
+    thread, message, emoji, userKey, at, removed,
+  });
+  if (judged) {
+    await judged.run();
   }
   if (removed) {
     await db.prepare(`DELETE FROM reactions WHERE message = ? AND emoji = ? AND user_key = ?

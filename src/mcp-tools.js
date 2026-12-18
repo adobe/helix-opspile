@@ -39,6 +39,7 @@ import {
 } from './post.js';
 import { remove } from './edit.js';
 import { sendKeyed } from './postkeys.js';
+import { notePost } from './usage.js';
 import { appPostCheck, postApp } from './postapp.js';
 import { invitedNote } from './invite.js';
 import { PICKER, react, resolve } from './react.js';
@@ -803,6 +804,7 @@ async function postAsUser(env, me, args) {
   // Under a key of its own, which says it is theirs to delete before it is back (src/edit.js).
   const send = () => post(env, me, body, mayReply(env, me));
   const { res: sent } = await sendKeyed(env, me, crypto.randomUUID(), send);
+  await notePost(env, me, { via: 'mcp', how: 'me', thread: w.key }, sent);
   const res = await fromResponse(sent);
   if (res.error) {
     return res;
@@ -834,7 +836,9 @@ async function postAsBot(env, me, args) {
     return m;
   }
   const request = { thread: w.key, text: w.text, mentions: m.mentions };
-  const res = await fromResponse(await postApp(env, me, request, mayPost(env, me)));
+  const answer = await postApp(env, me, request, mayPost(env, me));
+  await notePost(env, me, { via: 'mcp', how: 'app', thread: w.key }, answer);
+  const res = await fromResponse(answer);
   if (res.error) {
     return res;
   }

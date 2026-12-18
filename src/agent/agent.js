@@ -72,6 +72,7 @@ import { endedBrowserRequest, openBrowserRequest } from '../browserrequests.js';
 import { AgentMcp, codemodeExtension, mcpExtensions } from './mcp.js';
 import { shortPromptExtension } from './shortprompt.js';
 import { countTool } from './toolcount.js';
+import { noteToolUse } from './tooluse.js';
 import { memoryEnabled } from './memorydb.js';
 import { backfillEntries, entryRow, MemoryLog } from './memorylog.js';
 import { agentProvider, modelProblem, modelRef } from './model.js';
@@ -179,6 +180,8 @@ const cogsExtension = (agent) => defineExtension({
   }), hook(ToolTask, {
     afterTool: async (call, result) => {
       await agent.countTool(result);
+      // And which tools its thread's agent used, by their first call (src/agent/tooluse.js).
+      await noteToolUse(agent.env, agent.name, call, agent.toolsUsed);
       return undefined;
     },
   })],
@@ -195,6 +198,8 @@ export class ThreadAgent extends Agent {
     super(ctx, env);
     self.agent = this;
     this.cogs = cogs;
+    // The tools it kept that its thread used since it woke (src/agent/tooluse.js).
+    this.toolsUsed = new Set();
     this.registry = createRegistry();
     this.browserLease = new ThreadLease({
       id: String(ctx.id),

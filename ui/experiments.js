@@ -24,7 +24,10 @@
  * - an experiment: its plan as registered and amended, where the code does otherwise, every
  *   metric it names, the primary metric day by day, each experiment it crossed (the 2×2), the
  *   days before it, and the arms' tables as the window's totals have them;
- * - the metrics: the catalog the plans name, each a ratio of facts the code counts.
+ * - the metrics: the catalog the plans name, each a ratio of facts the code counts;
+ * - the impact: how opspile gets cases moving (GET /api/admin/cogs/impact, src/impact.js), five
+ *   questions answered for the cases worked with opspile against those without, then for each
+ *   experiment's arm and each agent tool, over a period of its own (`days`).
  *
  * The plans, the metrics and the events are the register's (src/experimentplans.js): written here,
  * a new version on every save. The customers and teams picked on COGS come along (`org`, `team`).
@@ -39,7 +42,7 @@ const state = {
   me: null,
   view: 'list',
   id: null,
-  q: { org: [], team: [] },
+  q: { org: [], team: [], days: null },
   data: null,
   error: '',
   edit: null,
@@ -373,7 +376,11 @@ function pastArms(x) {
 // ---- the address and the answer -----------------------------------------------------------
 
 const csv = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
-const filters = () => ({ org: state.q.org.join(',') || null, team: state.q.team.join(',') || null });
+const filters = () => ({
+  org: state.q.org.join(',') || null,
+  team: state.q.team.join(',') || null,
+  ...(state.view === '_impact' && state.q.days ? { days: state.q.days } : {}),
+});
 /** This page's address of a view: the list, an experiment (`id`), the metrics. */
 const hrefOf = ({ id = null, view = null } = {}) => Address.experimentsHref({ id, view, query: filters() });
 
@@ -384,10 +391,11 @@ function fromUrl() {
   state.id = r.id;
   state.q.org = csv(r.query.get('org'));
   state.q.team = csv(r.query.get('team'));
+  state.q.days = /^\d+$/.test(r.query.get('days') || '') ? r.query.get('days') : null;
 }
 
 /** Which answer a view reads: the metrics' review, or the experiments. */
-const kindOf = (view) => (view === '_metrics' ? 'metrics' : 'experiments');
+const kindOf = (view) => ({ _metrics: 'metrics', _impact: 'impact' }[view] || 'experiments');
 
 /** The answer for the view on screen (an experiment's every table with `id`). */
 async function load() {
@@ -399,7 +407,10 @@ async function load() {
   const kind = kindOf(state.view);
   $('body').classList.add('busy');
   try {
-    const res = await fetch(`/api/admin/cogs/experiments${kind === 'metrics' ? '/metrics' : ''}?${p}`, { credentials: 'same-origin' });
+    // The Impact view's period (src/impact.js PERIODS), from the address.
+    if (kind === 'impact' && state.q.days) p.set('days', state.q.days);
+    const path = { metrics: 'experiments/metrics', impact: 'impact' }[kind] || 'experiments';
+    const res = await fetch(`/api/admin/cogs/${path}?${p}`, { credentials: 'same-origin' });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
     if (kindOf(state.view) !== kind) return;
@@ -437,6 +448,7 @@ function renderBar() {
     ['costs', 'Costs', `/inbox/cogs${Address.query(filters())}`, false],
     ['list', 'Experiments', hrefOf(), state.view === 'list' || state.view === 'experiment'],
     ['_metrics', 'Metrics', hrefOf({ view: '_metrics' }), state.view === '_metrics'],
+    ['_impact', 'Impact', hrefOf({ view: '_impact' }), state.view === '_impact'],
   ];
   $('views').innerHTML = views.map(([id, label, href, on]) => `<a href="${esc(href)}" data-view="${id}"${on ? ' aria-current="page"' : ''}>${label}</a>`).join('');
   const chips = [
@@ -1124,6 +1136,99 @@ const definitionOf = (m, retired) => ({
   retired,
 });
 
+// ---- the impact: how opspile gets cases moving (src/impact.js) ---------------------------
+
+/** The views beside the list and an experiment's. */
+const EXTRA_VIEWS = ['_metrics', '_impact'];
+
+/** Hours as a duration: minutes, hours or days. */
+function duration(h) {
+  if (h === null || h === undefined || !Number.isFinite(h)) return '–';
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min`;
+  if (h < 48) return `${h.toFixed(h < 10 ? 1 : 0)} h`;
+  return `${(h / 24).toFixed(1)} d`;
+}
+const share = (v) => (v === null || v === undefined || !Number.isFinite(v) ? '–' : `${Math.round(v * 100)}%`);
+
+/** A pace's effect: "1.6× as fast" and its interval; a share's or a count's: "+12%". */
+function effectText(q, c) {
+  if (!c) return '–';
+  if (q.kind !== 'pace') return changeText(c);
+  const x = (v) => `${(1 + v).toFixed(2)}×`;
+  return `${x(c.change)}${c.lo === null ? '' : ` <span class="sub">${x(c.lo)} to ${x(c.hi)}</span>`}`;
+}
+
+/** What a question's verdict answers. */
+const ANSWER = {
+  better: ['Yes', 'better'],
+  worse: ['No: the opposite', 'worse'],
+  unclear: ['Not shown', ''],
+  none: ['Not enough data', ''],
+};
+
+/** A side of a question: its figures with opspile or without it. */
+function sideText(q, g) {
+  if (!g || !g.n) return '<span class="sub">none</span>';
+  if (q.kind === 'share') return `${share(g.mean)} <span class="sub">of ${num(g.n)} cases</span>`;
+  if (q.kind === 'count') return `${g.mean === null ? '–' : g.mean.toFixed(2)} <span class="sub">customers a day, ${num(g.n)} days</span>`;
+  if (q.id === 'response') return `${duration(g.median)} <span class="sub">median wait, ${num(g.n)} answers</span>`;
+  return `${g.median === null ? `${share(g.week)} in a week` : duration(g.median)} <span class="sub">${g.median === null ? 'median not reached' : 'median'}, ${num(g.n)} cases, ${num(g.events)} ${q.id === 'deescalate' ? 'calmed' : 'resolved'}</span>`;
+}
+
+/** What a question's effect means, in words. */
+const MEANS = {
+  pace: 'At any moment, how much likelier a case still waiting is to get there next with opspile than without: above 1× sooner, below later.',
+  share: 'How much more often it happens with opspile than without.',
+  count: 'How many more customers a person reaches on a day with opspile than on one without.',
+};
+
+function questionCard(q) {
+  const [label, cls] = ANSWER[q.verdict] || ANSWER.none;
+  return `<div class="card impact-q"><h2 class="split"><span>${esc(q.title)} <span class="sub">${esc(q.measure)}</span></span>${badge(label, cls)}</h2>
+    <div class="kpis">
+      <div class="kpi"><div class="k">With opspile</div><div class="v">${sideText(q, q.groups.with)}</div></div>
+      <div class="kpi"><div class="k">Without</div><div class="v">${sideText(q, q.groups.without)}</div></div>
+      <div class="kpi"><div class="k">Difference</div><div class="v ${q.verdict === 'better' ? 'better' : q.verdict === 'worse' ? 'worse' : ''}">${effectText(q, q.effect)}</div><p class="s">${esc(MEANS[q.kind])} 95% interval, by ${q.id === 'response' || q.id === 'reach' ? 'person' : 'customer'}.</p></div>
+    </div></div>`;
+}
+
+/** A driver's cell: its effect on one question, coloured by its verdict. */
+function driverCell(q, e) {
+  if (!e) return '<td class="n sub">–</td>';
+  const cls = e.verdict === 'better' ? 'better' : e.verdict === 'worse' ? 'worse' : '';
+  return `<td class="n ${cls}" title="${esc(`${num(e.n[1])} against ${num(e.n[0])}`)}">${e.effect ? effectText(q, e.effect) : '<span class="sub">too few</span>'}</td>`;
+}
+
+function impactView(d) {
+  const qs = d.questions;
+  const u = d.usage;
+  const head = `<thead><tr><th></th>${qs.map((q) => `<th class="n" title="${esc(q.measure)}">${esc({
+    faster: 'Faster resolution', likely: 'Resolved in a week', deescalate: 'De-escalation', response: 'Response', reach: 'Customers reached',
+  }[q.id])}</th>`).join('')}</tr></thead>`;
+  const rows = (list, name) => list.map((r) => `<tr><td>${name(r)}</td>${qs.map((q) => driverCell(q, r.effects[q.id])).join('')}</tr>`).join('');
+  const experiments = rows(d.drivers.experiments, (x) => `<a href="${esc(hrefOf({ id: x.id }))}" data-go="${esc(x.id)}">${esc(x.title)}</a><div class="sub">${esc(x.arm.label)} against ${esc(x.baseline.label)}, ${num(x.cases)} cases, ${esc(md(x.from))} to ${esc(md(lastDay(x.until)))}</div>`);
+  const tools = rows(d.drivers.tools, (t) => `<code>${esc(t.tool)}</code><div class="sub">before the first reply in ${num(t.cases)} cases</div>`);
+  const periods = (d.periods || []).map((n) => `<button type="button" data-days="${n}" aria-pressed="${Number(d.days) === n}">${Math.round(n / 7)} weeks</button>`).join('');
+  const inferred = d.signinsSince && d.from < d.signinsSince;
+  return `<div class="card"><h2 class="split"><span>How opspile gets cases moving <span class="sub">the cases whose first message came ${esc(md(d.from))} to ${esc(md(d.to))}</span></span><div class="seg" role="group" aria-label="Period">${periods}</div></h2>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Cases</div><div class="v">${num(u.cases)}</div><p class="s">${num(u.answered)} answered by Adobe</p></div>
+      <div class="kpi"><div class="k">Worked with opspile</div><div class="v">${share(u.answered ? u.worked / u.answered : null)}</div><p class="s">${num(u.worked)} whose first reply's person used it that day</p></div>
+      <div class="kpi"><div class="k">People using opspile</div><div class="v">${num(u.people)}</div><p class="s">signed in on a day of the period</p></div>
+      <div class="kpi"><div class="k">Posts sent from opspile</div><div class="v">${num(u.postsFromOpspile)}</div><p class="s">of ${num(u.posts)} Adobe posts in customers' channels</p></div>
+    </div>
+    <p class="hint">Using opspile is a day (UTC) its person signed in: loaded a page, did something there, or called a tool from an MCP client. A case is worked with opspile when the first person from Adobe to reply used it that day, or the agent posted the reply; it is followed from that reply, for up to 30 days. ${inferred ? `Sign-ins are recorded from ${esc(md(d.signinsSince))}: the days before are inferred from what people did in the inbox, and miss some.` : ''} The people, customers and cases that come to opspile may differ in other ways: these compare, they do not prove.</p></div>
+    ${qs.map(questionCard).join('')}
+    <div class="card"><h2>What moves it <span class="sub">each experiment's arm against its baseline, and each agent tool</span></h2>
+    <div class="scroll"><table class="score">${head}<tbody>
+      <tr class="stratum"><th colspan="${qs.length + 1}">Experiments <span class="sub">assigned at random: what the arm did</span></th></tr>
+      ${experiments || `<tr><td colspan="${qs.length + 1}" class="sub">None ran in the period.</td></tr>`}
+      <tr class="stratum"><th colspan="${qs.length + 1}">Agent tools <span class="sub">used before Adobe's first reply, against cases whose agent used others: an association, not a cause</span></th></tr>
+      ${tools || `<tr><td colspan="${qs.length + 1}" class="sub">No tool was used on enough cases.</td></tr>`}
+    </tbody></table></div>
+    <p class="hint">Resolution and de-escalation are paces, as above; a week's share and the customers reached are changes. For the experiments and the tools, response is the pace of the case's first reply (for a tool, from an hour after the customer wrote); customers reached is a person's, which arms and tools are not. An interval that leaves out no change is coloured. Hover a cell for how many cases it compares.</p></div>`;
+}
+
 // ---- the forms --------------------------------------------------------------------------------
 
 const opt = (v, label, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
@@ -1319,6 +1424,7 @@ function render() {
   let html;
   if (state.view === 'experiment') html = experimentView();
   else if (state.view === '_metrics') html = metricsView(d);
+  else if (state.view === '_impact') html = impactView(d);
   else html = listView(d);
   $('body').innerHTML = `${state.error ? `<p class="hint err">${esc(state.error)}</p>` : ''}${html}`;
   drawTimeline();
@@ -1333,7 +1439,7 @@ function wire() {
     const b = e.target.closest('[data-drop]');
     if (!b) return;
     state.q[b.dataset.drop] = state.q[b.dataset.drop].filter((v) => v !== b.dataset.value);
-    go(hrefOf({ id: state.view === 'experiment' ? state.id : null, view: state.view === '_metrics' ? '_metrics' : null }));
+    go(hrefOf({ id: state.view === 'experiment' ? state.id : null, view: EXTRA_VIEWS.includes(state.view) ? state.view : null }));
   });
   $('views').addEventListener('click', (e) => {
     const a = e.target.closest('a[data-view]');
@@ -1408,6 +1514,13 @@ function wire() {
     const del = e.target.closest('[data-delete-event]');
     if (del) {
       save('DELETE', 'events', { id: Number(del.dataset.deleteEvent) });
+      return;
+    }
+    const period = e.target.closest('[data-days]');
+    if (period) {
+      e.preventDefault();
+      state.q.days = period.dataset.days;
+      go(hrefOf({ view: '_impact' }));
       return;
     }
     const target = e.target.closest('[data-go]');
