@@ -2708,6 +2708,44 @@ and an unchanged thread is never labeled twice):
   draft into it), linking its commit in the knowledge base's history (`#commit=`, marked there),
   "the agent is reviewing it", or "reviewed by the agent", with its closing sentences in the
   title (`review` in `GET /api/topics`).
+  **The knowledge-base agent prepares the decisions** (src/topicdecisions.js,
+  src/agent/topicdecision.js, migration 0173; docs/STATE-MACHINES.md, "Topic decisions"): the
+  proposals of the Topics page a person decides on, the catalog's (one product's cluster, a
+  technology's part: "Topic maps", New and proposed) and the balance engine's (its merges and
+  splits of areas and topics, `topic_balance`), are each handed to the agent of the knowledge base
+  they are about (a catalog's: the first team whose catalog has the technology, the admin team's
+  first; a balance proposal's: the team whose file its paths are), DECISIONS_PER_RUN (2) a cron
+  run, in a session of its own, as a review is (pi-durable-extras' `dreams`, under
+  `opspile.topic-decision`). A row of `topic_decisions` is written before the agent is asked, in
+  one statement with the check that the proposal's subject (`tech:<id>`, the balance key) has no
+  open row and none newer than the run read; each run asks an unsubmitted one again, and ends one
+  whose session settled without an answer (`unanswered`) or that is open for MAX_DECISION_MS (two
+  hours, `timeout`): a failure, never a change, after which the proposal is asked again RETRY_MS
+  (six hours) later. The session reads and writes nothing else: the knowledge bases (git_ls,
+  git_read, git_grep, search_knowledge), the proposal's threads (`proposal_threads`, its row's
+  keys, none of an individual channel, and read_any_thread of those only, `decisionReads`), and
+  answers with `prepare_decision`: `summary`, one to three plain sentences, and `change`, of the
+  kinds its proposal may suggest (a catalog proposal: `feature { name, of, description }`,
+  `product { name, description, moved_from, features }` or `keep { reason }`; a balance one:
+  `merge { from, into }`, `split { path, parts }` or `keep`). The tool refuses one that names a
+  customer, a person who wrote in or a title of the proposal's threads, or holds an address
+  (`namedProblem`), a Feature whose id a catalog has already, and stores it in one statement that
+  ends the row, only while it is open. A proposal is the same from map to map, and keeps its
+  prepared change, while its kind, subject and basis (the catalog entry's description and the ids
+  under its Product; a balance proposal's paths and how many parts) are, and its threads are at
+  MATCH of the row's (`sameProposal`): one that changed has none, and is asked again. The Topics
+  page shows it beside the proposal (`preparedDecisions`, by the proposal's key, into
+  src/topicpage.js `decisionOf`); nothing applies it by itself. Whoever may write the catalog's
+  knowledge base (src/kbaccess.js `mayWrite`) applies or dismisses a catalog proposal's (`POST
+  /api/topics/decisions { key, at, action }`): refused where it was prepared again since (`at`),
+  then under a claim taken in one statement while nobody decided it and no newer map proposes the
+  catalog's changes. An apply is one write of that knowledge base: a Feature created under its
+  Product, which is made `asked: true` where it had no Feature (a first Feature would make it a
+  group that is not asked); or a Feature made a Product of its own (its file deleted and created
+  under the vendor with its id in `moved_from`, asked, with its Features under it). Its files are
+  created only where none is and changed from the blob read, so one that landed already, or a
+  person's edit in between, is a conflict; the claim goes where nothing landed. A balance
+  proposal is applied with the page's Merge, and dismissed by the balance engine's own endpoint.
   **Which team** a topic belongs to (src/topicteams.js, migration 0171; docs/STATE-MACHINES.md,
   "Topic teams") is Clef's to say, not the team most of its threads are filed under: one team
   files most of the inbox's threads, and the drafts went to its knowledge base whatever they were
@@ -3336,7 +3374,11 @@ ui/topicnew.js), at the head of the panel without a pick, as the viewer may see 
 - **For the catalog**: one product's cluster (stage 4's `proposed`) and a technology's part (kind
   `feature`, two maps in a row), each with its technology, counts and examples, and its catalog
   team's agent (ui/kbchat.js), the viewer's team's first, with the question in its box: a Feature
-  beside it, or the technology a Product of its own. It writes nothing itself.
+  beside it, or the technology a Product of its own. It writes nothing itself. The cron has that
+  agent prepare the decision ("Labels and facts", "The knowledge-base agent prepares the
+  decisions"), and the change it suggests is shown beside the proposal (`decision.prepared`),
+  for whoever may write that catalog's knowledge base to apply or dismiss (`POST
+  /api/topics/decisions`); one applied or dismissed is listed no more.
 
 The filters are a team, the kinds shown and the threads a bubble needs; they, the groups opened
 (`open`), only what (`only`) and the pick are the page's address. A node picked shows what it
@@ -5676,6 +5718,11 @@ includes the dreams.
 writes to its knowledge base, in a session of its own with the mechanics of a dream, pinned to
 the inbox's drafts under kb-team's `areas/`, the one place an agent writes under `areas/` (see
 "Labels and facts", "The knowledge-base agent reviews what the cron wrote").
+
+**Prepared decisions.** The same agent prepares the Topics page's decisions about its catalog and
+areas, in a session of its own that writes no knowledge base: it reads, and answers with
+`prepare_decision`, kept for a person to apply ("Labels and facts", "The knowledge-base agent
+prepares the decisions").
 
 **Discarded drafts.** When a person discards a draft the agent saved (`DELETE /api/draft`, the
 inbox's **Discard**), the agent is told who did and what the draft said, as feedback: it looks

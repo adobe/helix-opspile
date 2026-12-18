@@ -161,6 +161,11 @@ and beside the draft on the Topics page. Still to come:
 - **A review of a person's draft**, asked for on the Topics page, would need its own stamp: the
   pin takes only the inbox's drafts, so that the review keeps them the cron's.
 
+The agent also prepares what a person decides (built: src/topicdecisions.js,
+src/agent/topicdecision.js; docs/STATE-MACHINES.md, "Topic decisions"): each catalog proposal and
+each of the balance engine's, in a session that reads only, its suggested change kept beside the
+proposal for a person to apply (a catalog's Feature, or a Feature made a Product) or dismiss.
+
 ## Renames, merges and follows
 
 - **Moves** are built (`topic_moves`, which rewrites the follows and `thread_areas` of an old

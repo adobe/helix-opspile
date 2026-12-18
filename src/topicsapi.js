@@ -59,6 +59,7 @@ import { foundTopics } from './topicdrafts.js';
 import { topicTeams } from './topicteams.js';
 import { areaCoverage } from './topiccoverage.js';
 import { reviewedTopics } from './topicreviews.js';
+import { preparedDecisions } from './topicdecisions.js';
 import { KB_IO } from './topicconfirm.js';
 import {
   clusterPaths, proposedTopics, taxonomyEvents, topicTree, treeRows,
@@ -263,13 +264,24 @@ export async function topicsPage(env, me, follows) {
 
 /**
  * GET /api/topics/proposed: the page's New and proposed, as `me` may see it (src/topicpage.js),
- * and the merges across knowledge bases half done (`merging`, `openMerges`).
+ * with the changes the agent prepared (`prepared`, src/topicdecisions.js), and the merges across
+ * knowledge bases half done (`merging`, `openMerges`).
  */
 export async function proposedPage(env, me) {
+  // What the agent prepared for each proposal (src/topicdecisions.js), by its key, which
+  // `decisionOf` takes; and those a person applied or dismissed, listed no more.
+  const { prepared, decided } = await preparedDecisions(env)
+    .catch(() => ({ prepared: new Map(), decided: new Set() }));
   const [proposed, teams, merging] = await Promise.all([
-    proposedTopics(env, me), areaTeams(env, me), openMerges(env),
+    proposedTopics(env, me, { prepared }), areaTeams(env, me), openMerges(env),
   ]);
-  return json({ ...proposed, merging, may: { areas: teams } });
+  return json({
+    ...proposed,
+    ...(proposed.features
+      ? { features: proposed.features.filter((f) => !decided.has(f.key)) } : {}),
+    merging,
+    may: { areas: teams },
+  });
 }
 
 /**

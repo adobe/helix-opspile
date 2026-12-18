@@ -83,6 +83,9 @@ import {
   reviewOf, reviewsOf, topicReview, topicReviewExtension, topicReviewState,
 } from './topicreview.js';
 import {
+  decisionOf, decisionsOf, topicDecision, topicDecisionExtension, topicDecisionState,
+} from './topicdecision.js';
+import {
   chatOf, chatState, keepChats, talkInChat,
 } from './kbchat.js';
 import {
@@ -271,6 +274,8 @@ export class ThreadAgent extends Agent {
           dreamOf: (session) => dreamOf(this, session),
           // Which topic review a session is, if one (src/agent/topicreview.js).
           reviewOf: (session) => reviewOf(this, session),
+          // Which prepared decision a session is, if one (src/agent/topicdecision.js).
+          decisionOf: (session) => decisionOf(this, session),
           // Which conversation of its knowledge base's sidebar a session is (src/agent/kbchat.js).
           chatOf: (session) => chatOf(this, session),
           // For request_bash and request_codemode: the deadline of what it asks for.
@@ -302,6 +307,9 @@ export class ThreadAgent extends Agent {
           this.registry.install(dreamsOf(this).extension);
           this.registry.install(reviewsOf(this).extension);
           this.registry.install(topicReviewExtension(agent));
+          // And prepares the Topics page's decisions, reading only (src/agent/topicdecision.js).
+          this.registry.install(decisionsOf(this).extension);
+          this.registry.install(topicDecisionExtension(agent));
         }
         await this.currentArm();
         await this.currentImage();
@@ -1046,6 +1054,16 @@ export class ThreadAgent extends Agent {
   /** Where a topic review stands (src/agent/topicreview.js). */
   async topicReviewState(query) {
     return topicReviewState(this, query);
+  }
+
+  /** A decision of the Topics page is prepared (src/agent/topicdecision.js). */
+  async topicDecision(note) {
+    return topicDecision(this, note);
+  }
+
+  /** Where a prepared decision stands (src/agent/topicdecision.js). */
+  async topicDecisionState(query) {
+    return topicDecisionState(this, query);
   }
 
   /**

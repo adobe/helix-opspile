@@ -67,6 +67,7 @@ import {
   claimReviewWrite, recordReviewWrite, releaseReviewWrite, REVIEW_STAMP, reviewReads,
   reviewRefusal,
 } from './topicreview.js';
+import { decisionReads } from './topicdecision.js';
 import {
   pageText, READ_RESULT, readPages, scriptValue,
 } from './pages.js';
@@ -922,6 +923,8 @@ export function opspileExtension(ctx) {
         lines.push('You have no thread: you keep the knowledge base with the person who talks to you on its page (see kb-chat).');
       } else if (ctx.reviewOf && await ctx.reviewOf(conversationId)) {
         lines.push('You have no thread: you review a draft topic the inbox wrote to kb-team, as you are asked.');
+      } else if (ctx.decisionOf && await ctx.decisionOf(conversationId)) {
+        lines.push('You have no thread: you prepare a decision of the Topics page for a person, as you are asked, and write nothing.');
       } else {
         lines.push('You have no thread: you only file knowledge that staff share with you.');
       }
@@ -3304,6 +3307,12 @@ export function kbChatExtension(ctx) {
       ? await ctx.reviewOf(api.conversationId) : null;
     if (review) {
       return { t: await ctx.target(), org: null, may: (key) => reviewReads(env, review, key) };
+    }
+    // A prepared decision's session reads its proposal's threads (src/agent/topicdecision.js).
+    const decision = name === 'read_any_thread' && ctx.decisionOf && api
+      ? await ctx.decisionOf(api.conversationId) : null;
+    if (decision) {
+      return { t: await ctx.target(), org: null, may: (key) => decisionReads(env, decision, key) };
     }
     const no = await refused(name, api);
     return no ? { error: no } : { t: await ctx.target(), org: null };
