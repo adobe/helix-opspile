@@ -444,6 +444,6 @@ describe('what a follow catches', () => {
     });
     // A week on, the move is no longer shown; the gone topic is.
     assert.deepEqual(Object.keys(await personNotes(env, BO.id, new Date(T1.getTime() + 8 * DAY))), ['area:old-topic']);
-    assert.deepEqual(Object.keys((await followState(env, viewer(BO))).moved).sort(), ['area:old-topic', 'tech:vendor/deploy']);
+    assert.deepEqual(Object.keys((await followState(env, viewer(BO), { now: T1 })).moved).sort(), ['area:old-topic', 'tech:vendor/deploy']);
   });
 });

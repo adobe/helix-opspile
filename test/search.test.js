@@ -207,6 +207,11 @@ describe('search: the inbox', () => {
     assert.deepEqual(r.hits.map((h) => [h.thread, h.matched, h.score]), [['teams:T1:G1:C2:4', ['title', 'place'], 0.65]]);
     r = await searchInbox(env, me, 'helix', 'Corporation');
     assert.deepEqual(r.hits.map((h) => [h.thread, h.matched]), [['teams:T1:G1:C2:4', ['place']]]);
+    // The Teams team its channel (Main) is in.
+    env.DB.sqlite.exec(`INSERT INTO channels (source, tenant, channel_id, name, group_name, fetched_at)
+      VALUES ('teams', 'T1', 'C2', 'Main', 'globex-web', '${AT}')`);
+    r = await searchInbox(env, me, 'helix', 'globex-web');
+    assert.deepEqual(r.hits.map((h) => [h.thread, h.matched]), [['teams:T1:G1:C2:4', ['place']]]);
     // A fact.
     r = await searchInbox(env, me, 'helix', 'sitemap.xml');
     assert.deepEqual(r.hits.map((h) => [h.thread, h.matched, h.fact]), [

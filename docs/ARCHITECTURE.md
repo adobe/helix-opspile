@@ -2005,8 +2005,9 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
 - **Search names** suggest themselves under the search box as you type
   ([ui/searchnames.js](../ui/searchnames.js)): every customer, partner and vendor, channel, and
   person (Adobe's, and customers' by account) the inbox has threads of, matched in the page by the
-  start of each word typed (or the name without its spaces), without case or accents, those of
-  the inboxes on screen first, then the busiest. The page asks for them once
+  start of each word typed (or the name without its spaces), without case or accents, a channel
+  by its group too (a Teams channel by its team, a team's Main channel by the team alone, shown
+  as the inbox titles it), those of the inboxes on screen first, then the busiest. The page asks for them once
   (`GET /api/search/names`, which the browser keeps ten minutes) and asks the Worker nothing as you
   type. The Worker never reads D1 for them in a request either: the cron builds them at most once
   an hour ([src/searchnames.js](../src/searchnames.js), a scan of threads and one of messages,

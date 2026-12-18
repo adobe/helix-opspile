@@ -101,9 +101,10 @@ async function teamsFor(env, me) {
  * { 'kind:id': note } }`. `may` are the teams `me` may follow for (ui/follow.js offers them in its
  * dropdown), `names` what each followed or muted thing is called, a person's too, so that a list
  * of them needs nothing else, and `moved` what the daily count says of a technology or an area
- * they follow themselves (src/followcounts.js `personNotes`: it moved, or it is gone).
+ * they follow themselves (src/followcounts.js `personNotes`: it moved, or it is gone), as of
+ * `now`.
  */
-export async function followState(env, me) {
+export async function followState(env, me, { now = new Date() } = {}) {
   const may = await teamsFor(env, me);
   const list = [...new Set([...(me.teams || []).map((t) => t.slug), ...may])];
   const [tech, by, teamTech, teamAreas, rules, muted, moved] = await Promise.all([
@@ -113,7 +114,7 @@ export async function followState(env, me) {
     areasOfTeams(env, list),
     list.length ? loadRules(env) : [],
     mutedOf(env.DB, me.id),
-    personNotes(env, me.id),
+    personNotes(env, me.id, now),
   ]);
   const teams = Object.fromEntries(list.map((t) => [t, {
     tech: teamTech[t] || [], area: teamAreas[t] || [], org: [],

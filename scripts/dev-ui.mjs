@@ -1800,12 +1800,16 @@ function searchNamesOf() {
         }, r);
       }
       const channel = `${r.source}:${r.tenant}:${r.channel_id}`;
+      // Its group as channels.group_name has it: the Teams team, or a portal channel's customer.
+      const group = e.ch?.teamId
+        ? e.ch.groupName || store.teams.find((t) => t.slug === e.ch.team)?.name : e.ch?.groupName;
       add(`channel:${channel}`, {
         k: 'channel',
         id: channel,
         name: r.channel_name || r.channel_id,
         src: r.source,
         ...(r.org ? { org: r.org } : {}),
+        ...(group ? { group } : {}),
       }, r);
       posters(e, r);
     }
