@@ -3071,11 +3071,19 @@ const NAME_SAID = { org: 'of', channel: 'in', person: 'with', account: 'with' };
 function loadNames() {
   return SearchNames.load(get).then((d) => { qnames.data = d; return d; });
 }
-/** Where a channel or a customer's person is, after its name: its customer (and Teams team). */
+/** A name as the inbox shows it: a channel by its title, with its Teams team (`channelTitle`). */
+const nameTitle = (n) => (n.k === 'channel' ? channelTitle(n.src, n.name, n.group) : n.name);
+/**
+ * Where a channel or a customer's person is, after its name: its customer, and a channel's group
+ * when its title does not show it already (and it is not the customer's name again).
+ */
 function nameHint(n) {
   const org = n.org && qnames.data?.orgs.get(n.org);
-  if (n.k === 'channel') return [org?.name, n.group, n.archived ? 'archived' : ''].filter(Boolean).join(', ');
-  return n.k === 'account' ? org?.name || '' : '';
+  if (n.k !== 'channel') return n.k === 'account' ? org?.name || '' : '';
+  const shown = nameTitle(n) !== n.name;
+  const group = !shown && n.group && bareName(n.group) !== bareName(org?.name) ? n.group : '';
+  const customer = shown && bareName(n.group) === bareName(org?.name) ? '' : org?.name;
+  return [customer, group, n.archived ? 'archived' : ''].filter(Boolean).join(', ');
 }
 /**
  * What a name is, for a screen reader only: its icon's shape says it on screen (a platform's logo
@@ -3096,7 +3104,7 @@ function renderNames() {
   input.setAttribute('aria-expanded', String(open));
   if (!open) { input.removeAttribute('aria-activedescendant'); return; }
   const words = qnames.for.split(/\s+/).filter((w) => w.length > 1);
-  setHtml(ul, qnames.list.map((n, i) => `<li role="option" id="qn-${i}" data-i="${i}" class="${i === qnames.i ? 'on' : ''}" aria-selected="${i === qnames.i}" aria-label="${esc([n.name, nameHint(n), nameKind(n)].filter(Boolean).join(', '))}">${nameIcon(n)}<span class="nm">${marked(n.name, words)}</span>${nameHint(n) ? `<span class="hint">${esc(nameHint(n))}</span>` : ''}</li>`).join(''));
+  setHtml(ul, qnames.list.map((n, i) => `<li role="option" id="qn-${i}" data-i="${i}" class="${i === qnames.i ? 'on' : ''}" aria-selected="${i === qnames.i}" aria-label="${esc([nameTitle(n), nameHint(n), nameKind(n)].filter(Boolean).join(', '))}">${nameIcon(n)}<span class="nm">${marked(nameTitle(n), words)}</span>${nameHint(n) ? `<span class="hint">${esc(nameHint(n))}</span>` : ''}</li>`).join(''));
   if (qnames.i >= 0) input.setAttribute('aria-activedescendant', `qn-${qnames.i}`);
   else input.removeAttribute('aria-activedescendant');
 }
@@ -3121,8 +3129,8 @@ function closeNames() {
 /** Searches for the threads of name `n`, its name in the box. */
 function pickName(n) {
   closeNames();
-  if ($('q')) $('q').value = n.name;
-  runSearch(n.name, { entity: SearchNames.ref(n) });
+  if ($('q')) $('q').value = nameTitle(n);
+  runSearch(nameTitle(n), { entity: SearchNames.ref(n) });
 }
 /** The kind of name the search on screen is for, as NAME_KIND has them; null for words. */
 const searchedKind = () => (state.search.entity ? state.search.entity.slice(0, state.search.entity.indexOf(':')) : null);
