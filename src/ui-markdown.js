@@ -318,10 +318,64 @@ const onlyLink = (para) => {
   return open && /^<p\b[^>]*>\s*<\/p>$/.test(without) ? open : null;
 };
 const chooserOpen = (open, hit) => open.replace('<a ', `<a data-pile="${encode(hit.href)}" data-thread="${encode(hit.thread)}" aria-haspopup="menu" title="Open in Opspile or Slack" `);
+
+/** Where a card for a link outside a paragraph goes: before the item's own sublist or end. */
+const ITEM_END = /^<(?:\/li|ul|ol)\b/;
+/** A heading's end: its card follows it. */
+const HEADING_END = /^<\/h[1-6]>$/;
+
+/**
+ * The Slack permalinks the paragraphs left: micromark writes no `<p>` in a tight list's item,
+ * a heading or a table's cell. Each link offers Opspile or Slack all the same. Its card goes
+ * at the end of the item's own text (before a sublist), after the heading, and in a table
+ * nowhere: a cell is too narrow for one.
+ */
+function outsideParagraphs(html, slack, quoted) {
+  let pending = '';
+  let table = 0;
+  return html.split(/(<[^>]*>)/).map((part, i) => {
+    if (!(i % 2)) {
+      return part;
+    }
+    if (/^<table\b/.test(part)) {
+      table += 1;
+    } else if (part === '</table>') {
+      table -= 1;
+    }
+    if (pending && ITEM_END.test(part)) {
+      const card = pending;
+      pending = '';
+      return card + part;
+    }
+    if (pending && HEADING_END.test(part)) {
+      const card = pending;
+      pending = '';
+      return part + card;
+    }
+    if (!part.startsWith('<a ') || /data-(?:pile|thread)=/.test(part)) {
+      return part;
+    }
+    const href = /href="([^"]*)"/.exec(part);
+    const raw = href ? decode(href[1]) : '';
+    const hit = raw ? slack(raw) : undefined;
+    const key = hitKey(hit, raw);
+    if (!hit || !key) {
+      return part;
+    }
+    if (!table && !quoted.has(key)) {
+      quoted.add(key);
+      pending += quoteCardFromHit(hit);
+    }
+    return chooserOpen(part, hit);
+  }).join('') + pending;
+}
+
 /**
  * Slack permalinks `slack` resolves. A paragraph that is only the link becomes one card.
  * A link in a sentence keeps the link (a click offers Opspile or Slack) and gains a card
- * after the paragraph, unless that message is already a card in this message.
+ * after the paragraph, unless that message is already a card in this message. Links outside
+ * a paragraph (a tight list's item, a heading, a table's cell) are offered too: see
+ * outsideParagraphs.
  */
 function embedSlack(html, slack, quoted) {
   if (!slack) {
@@ -336,7 +390,7 @@ function embedSlack(html, slack, quoted) {
     const hit = slack(raw);
     return hit && hitKey(hit, raw) ? chooserOpen(open, hit) : open;
   });
-  return html.replace(/<p\b[^>]*>[\s\S]*?<\/p>/g, (para) => {
+  return outsideParagraphs(html.replace(/<p\b[^>]*>[\s\S]*?<\/p>/g, (para) => {
     const only = onlyLink(para);
     if (only) {
       const href = /href="([^"]*)"/.exec(only[0]);
@@ -371,7 +425,7 @@ function embedSlack(html, slack, quoted) {
       return chooserOpen(open, hit);
     });
     return next + extra;
-  });
+  }), slack, quoted);
 }
 
 /**
