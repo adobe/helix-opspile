@@ -7015,8 +7015,8 @@ They are final 30 days past the window's end (`horizon`), and nothing after that
 answered after it is not answered, and a week's share counts the cases whose week after the reply
 ended by then. A first reply can come late, so without that cut a fact would still change after
 the date the scorecard calls final; with it, a case cut short counts the days it was followed,
-which a pace takes as they are. A failure to read them leaves them out, as the outcomes are. *Customers reached* is a person's, which no arm is, and is
-not one of them.
+which a pace takes as they are. A failure to read them leaves them out, as the outcomes are.
+*Customers reached* is a person's, which no arm is, and is not one of them.
 
 What is kept for it (migration 0172), every table append-only and idempotent (INSERT OR IGNORE on
 its key, nothing read before it is written), so a redelivered job, a retry or two tabs write a row

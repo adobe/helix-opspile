@@ -20,10 +20,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { hazardRatio, kaplanMeier } from '../src/survival.js';
 import {
-  armImpact, caseSubjects, experimentImpact, followCases, impactReport, periodOf, ratioOf,
+  armImpact, caseSubjects, experimentImpact, FOLLOW_DAYS, followCases, impactReport, periodOf,
+  ratioOf,
 } from '../src/impact.js';
 import { withImpact } from '../src/cogs/report.js';
-import { armFacts, checkMetric, metricValue } from '../src/experimentmetrics.js';
+import {
+  armFacts, checkMetric, FACTS, metricValue,
+} from '../src/experimentmetrics.js';
 import { d1 } from './d1.js';
 
 const H = 3600000;
@@ -333,5 +336,15 @@ describe('the impact metrics\' finality', () => {
     assert.equal(counted.waiting, 1);
     assert.equal(counted.replied, 0);
     assert.equal(counted.waiting_days, 30);
+  });
+});
+
+describe('every impact fact', () => {
+  it('says when it settles: the window\'s end and the follow-up', () => {
+    const impact = Object.entries(FACTS).filter(([id]) => id.startsWith('impact_'));
+    assert.ok(impact.length > 10);
+    for (const [id, f] of impact) {
+      assert.equal(f.horizon, FOLLOW_DAYS, id);
+    }
   });
 });
