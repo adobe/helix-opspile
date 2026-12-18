@@ -208,6 +208,9 @@ describe('a script request', () => {
       assert.match(guide, new RegExp(`\\n- ${name}\\(`));
     }
     assert.match(guide, /- get_thread\(\{ thread, limit\? \}\): /);
+    // A search finds threads; reading them is a script too, never a reason to answer without.
+    assert.match(guide, /read the threads it finds in the same script \(get_thread/);
+    assert.match(guide, /Never say you cannot read a thread that a script could read for you\./);
 
     const tool = ext.tools.find((t) => t.name === 'request_codemode');
     const res = await quiet(() => tool.execute({
@@ -286,7 +289,9 @@ return { found: r.threads.length, seen };`,
     assert.match(input, new RegExp(`^Ada \\(Adobe staff\\) ran the script you asked for with request_codemode \\(request ${request.id}\\) as themselves, with their permissions in the inbox\\. It returned after \\d+\\.\\d s\\. It called search_threads ×1\\.`));
     assert.match(input, /<script>\nconst r = await tools\.search_threads/);
     assert.match(input, /<output>\nBlog cards miss an article\nCards sort by date\n<\/output>\n<returned>\n\{\n {2}"found": 2,\n {2}"seen": "tools\.get_thread does not exist\. Available: search_threads\. .*"\n\}\n<\/returned>/);
-    assert.match(input, /never put another customer's threads, names or details into this thread's draft or posts\.$/);
+    assert.match(input, /never put another customer's threads, names or details into this thread's draft or posts\./);
+    // A search's titles are not what a thread says: it asks for a script that reads it.
+    assert.match(input, /ask for a script that does \(get_thread\), rather than answer without it\.$/);
 
     // Once: a colleague is told who was first; it is no command to run either.
     const again = await runScript(agent, { id: request.id, by: { id: 2, name: 'Bo' }, call });
