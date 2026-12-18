@@ -2595,6 +2595,17 @@ changed and reloads when it is shown. Back after `AWAY_MS` (tab hidden or window
 from a frozen tab (`resume`), it reloads whether or not anything was noted (`GAP`), since what the
 rooms said meanwhile may never have arrived.
 
+**Sidebar message links.** unknown → asked → a thread, or none; asked → unknown after a failure
+(`sideLinked`, `resolveSideLink`, `sideLinks` and `sideLinksAsked` in `ui/inbox.js`). A link in a
+sidebar message to a Slack, Teams or Discord message is asked about when a drawing first meets it
+(`POST /api/thread/resolve`). `asked` is written before the request goes out, so a drawing while it
+is out does not ask again. The answer is kept for the page: a thread (the link offers Opspile or
+the platform, and the sidebar is drawn again) or, on a refusal (404, 403), none (the link keeps its
+platform's address). A failure (the network, a 5xx) is no answer (rule 2): the link stays as it
+was, and a drawing after `SIDE_LINK_RETRY_MS` asks again. The read-as view asks as the person
+looked at (`x-opspile-as`), whose threads those are to see. No model: one page, one thread of
+JavaScript, and nothing of it is shared with another tab or stored; a reload starts it again.
+
 **Thread list.** fresh → held in place → re-sorted (`state.list`). While `listKey` is the same, the
 rows stay where they are. Unread only lets go of the read threads it holds once the inbox has been
 away (tab hidden or window not focused) for `AWAY_MS` (`forgetRead`, `away`): never the open thread,
