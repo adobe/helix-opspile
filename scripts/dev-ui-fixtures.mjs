@@ -1806,6 +1806,11 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
       }],
       // A Slack quote: its `>` is one line, the reply under it is not quoted.
       ['priya', 4, '> Can someone take a look? We are blocked on it.\nOn it: the flush job failed at 14:02, I am running it again.'],
+      // A permalink in a tight list's item (no paragraph around it): it opens here too, with its
+      // card under the item's text.
+      ['lena', 3, ({ ids, ch, rootId }) => 'Two things I checked:\n\n'
+        + `1. The paths Sam named: https://acme.slack.com/archives/${ch.channelId}/p${String(ids[2]).replace('.', '')}?thread_ts=${rootId}&cid=${ch.channelId}\n`
+        + '2. The flush job\'s log, which ends at 14:02.'],
     ],
     reads: { priya: 332 },
     label: {

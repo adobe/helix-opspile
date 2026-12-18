@@ -389,6 +389,28 @@ describe('quoted messages', () => {
     assert.match(html, /data-pile="/);
   });
 
+  it('offers a permalink in a tight list item, with its card under the item', () => {
+    const html = slackMd(`1. See ${SLACK} there.\n   - a note\n2. Other`);
+    assert.match(html, /<ol><li>See <a data-pile="[^"]*" data-thread="slack:E1:C0ACMEAEM:1700000000\.000001" aria-haspopup="menu" title="Open in Opspile or Slack" target="_blank" rel="noopener" href="https:\/\/acme\.slack\.com\/archives\/C0ACMEAEM\/p1700000000000001\?thread_ts=1700000000\.000001&amp;cid=C0ACMEAEM">[^<]*<\/a> there\.<blockquote class="quote">[\s\S]*?<\/blockquote><ul><li>a note<\/li><\/ul><\/li><li>Other<\/li><\/ol>$/);
+    assert.equal((html.match(/<blockquote class="quote">/g) || []).length, 1);
+  });
+
+  it('gives one card for a message linked in a paragraph and in a list', () => {
+    const url = SLACK.split('?')[0];
+    const html = slackMd(`See ${url}.\n\n- again ${url}`);
+    assert.equal((html.match(/data-pile=/g) || []).length, 2);
+    assert.equal((html.match(/<blockquote class="quote">/g) || []).length, 1);
+  });
+
+  it('offers a permalink in a heading or a table cell; a cell gets no card', () => {
+    const url = SLACK.split('?')[0];
+    const heading = slackMd(`# [report](${url})`);
+    assert.match(heading, /^<h1><a data-pile="[^"]*"[^>]*>report<\/a><\/h1><blockquote class="quote">/);
+    const table = slackMd(`| a |\n|---|\n| [report](${url}) |`);
+    assert.match(table, /<td><a data-pile="[^"]*"[^>]*>report<\/a><\/td>/);
+    assert.equal(table.includes('blockquote'), false);
+  });
+
   it('leaves a permalink inside code as code', () => {
     const url = SLACK.split('?')[0];
     const html = slackMd(`Use \`${url}\` or\n\n\`\`\`\n${url}\n\`\`\``);
