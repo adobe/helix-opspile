@@ -255,8 +255,11 @@ describe('the impact as an experiment\'s metrics', () => {
       resolved_week: 1,
       escalated: 1,
       calmed: 1,
-      // From the start, when it was first high: calmed 8 hours after.
-      escalated_days: 8 / 24,
+      // From Adobe's first reply (v1's facts), and from when it was first high (v2's).
+      escalated_days: 0.25,
+      escalated_any: 1,
+      calmed_any: 1,
+      escalated_any_days: 8 / 24,
       waiting: 1,
       replied: 1,
       waiting_days: 2 / 24,
@@ -429,5 +432,33 @@ describe('every engagement with opspile, whenever it came', () => {
       };
     }));
     assert.ok(naive.ratio < hr.ratio, `naive ${naive.ratio}`);
+  });
+});
+
+describe('the de-escalation metric\'s versions', () => {
+  it('keeps v1\'s facts as they were, from the first reply, and gives v2 its own', () => {
+    // High at hour 0, answered at hour 2, calmed at hour 8: v1 follows it 6 hours, v2 8.
+    const { cases, start } = oneCase({ urgency: [[0, 2.6], [8, 1]] });
+    const c = armImpact(cases, () => true, () => true, start + 20 * DAY);
+    assert.deepEqual([c.escalated, c.calmed, c.escalated_days], [1, 1, 0.25]);
+    assert.deepEqual([c.escalated_any, c.calmed_any, c.escalated_any_days], [1, 1, 8 / 24]);
+    // Escalated only after the reply: not v1's, v2's.
+    const late = oneCase({ urgency: [[0, 1], [5, 3], [9, 1]] });
+    const l = armImpact(late.cases, () => true, () => true, late.start + 20 * DAY);
+    assert.deepEqual([l.escalated, l.escalated_any, l.escalated_any_days], [0, 1, 4 / 24]);
+  });
+
+  it('is registered as v2 on the new facts, v1 left on the old', () => {
+    const DB = d1();
+    const versions = DB.rows(`SELECT version, json_extract(def, '$.num') AS num,
+      json_extract(def, '$.den') AS den FROM experiment_metrics WHERE id = 'deescalation_pace'
+      ORDER BY version`);
+    assert.deepEqual(versions, [
+      { version: 1, num: 'impact_calmed', den: 'impact_escalated_days' },
+      { version: 2, num: 'impact_calmed_any', den: 'impact_escalated_any_days' },
+    ]);
+    for (const v of versions) {
+      assert.ok(FACTS[v.num] && FACTS[v.den]);
+    }
   });
 });

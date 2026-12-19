@@ -753,9 +753,14 @@ export function armImpact(cases, inArm, worked, now, close = Infinity, engagedOf
     followed_days: sum(time.faster),
     week_cases: s.likely.length,
     resolved_week: s.likely.filter((r) => r.y).length,
-    escalated: distinct(time.deescalate),
-    calmed: events(time.deescalate),
-    escalated_days: sum(time.deescalate),
+    // As the first version of the metric had them, from Adobe's first reply (`deescalation_pace`
+    // v1 names these), and from the first time the case was high or critical (v2).
+    escalated: s.deescalate.length,
+    calmed: events(s.deescalate),
+    escalated_days: sum(s.deescalate),
+    escalated_any: distinct(time.deescalate),
+    calmed_any: events(time.deescalate),
+    escalated_any_days: sum(time.deescalate),
     waiting: distinct(replies),
     replied: events(replies),
     waiting_days: sum(replies),
