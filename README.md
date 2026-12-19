@@ -1176,6 +1176,7 @@ npm run computer:dev    # http://localhost:8788
 curl localhost:8788 -d '{"command":"uname -a; ls -la"}'
 curl localhost:8788 -d '{"command":"sqlite3 --version"}'
 curl localhost:8788 -d '{"command":"sleep 9","timeout":2}'
+curl localhost:8788 -d '{"command":"seq 1 30000","tool":true}'      # as the model reads it
 curl localhost:8788/uploads -d '{"a.log":"line 1\nERROR boom\n"}'   # the thread's uploads
 curl localhost:8788/shell -d '{}'                                     # what the agent is told
 curl 'localhost:8788?thread=other' -d '{"command":"ls"}'              # another agent
@@ -1223,9 +1224,9 @@ end it from the card (End now). See
 Use it for a new version of `@ai-ecoverse/slicc-kernel`, or for a new image, layer or program
 (`scripts/computer-images.mjs`): Node's tests cannot run the kernel. `npm run computer:check`
 ([scripts/dev-computer/check.mjs](scripts/dev-computer/check.mjs)) starts it on a free port and
-checks what they cannot: every program of every image, and that the shell refuses every change
-to the uploads with an exit code and an error, and read them. Add a check for a program you
-add. `npm run computer:check -- http://localhost:8788` checks a computer that is running
+checks what they cannot: every program of every image, that the shell refuses every change
+to the uploads with an exit code and an error, and read them, and what the model reads of a long
+output through the agent's bash tool (`tool`). Add a check for a program you add. `npm run computer:check -- http://localhost:8788` checks a computer that is running
 already. `cf dev` runs the whole Worker with its own local bucket, which
 `node scripts/computer-images.mjs --upload --local` fills.
 

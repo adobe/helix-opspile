@@ -158,10 +158,13 @@ export function computerEnv(workspace, { id = 'computer' } = {}) {
       }
       // The whole output at the end of a run, stdout first; the window is the tool's. A stream
       // the Workspace cut to its end comes with its beginning (`headOf`), and what lies between
-      // as an omission, so the tool can show both ends (src/agent/bashtool.js): only to a caller
-      // that keeps all it is given (no `window`); one that keeps the end would drop it anyway.
+      // as an omission, so the tool can show both ends (src/agent/toolresults.js): only to a
+      // caller that keeps all it is given (no `window`); one that keeps the end would drop it
+      // anyway. Where only stderr was cut, it goes first: the note's lines are counted from the
+      // start of the output, and the file it names (`spillPath`) is that stream's.
       const cut = (!options.window && result.truncated) || {};
-      const streams = ['stdout', 'stderr'].filter((stream) => result[stream] && options.onOutput);
+      const order = cut.stderr && !cut.stdout ? ['stderr', 'stdout'] : ['stdout', 'stderr'];
+      const streams = order.filter((stream) => result[stream] && options.onOutput);
       const heads = await Promise.all(streams.map((stream) => (cut[stream]
         ? headOf(ws, cut[stream], options.spill) : '')));
       streams.forEach((stream, i) => {
