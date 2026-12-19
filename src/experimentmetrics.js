@@ -164,7 +164,9 @@ export const FACTS = {
   // come late), says it is final then.
   ...impactFacts({
     answered: ['units', 'Cases answered by Adobe', IMPACT_HORIZON],
-    worked: ['count', 'Cases worked with opspile', IMPACT_HORIZON],
+    worked: ['count', 'Cases whose first reply was worked with opspile', IMPACT_HORIZON],
+    engaged: ['count', 'Cases worked with opspile at any time', IMPACT_HORIZON],
+    engaged_days: ['measure', 'Case-days worked with opspile after the first reply', IMPACT_HORIZON],
     followed: ['units', 'Cases followed from the first reply', IMPACT_HORIZON],
     resolved: ['count', 'Cases resolved after the first reply', IMPACT_HORIZON],
     followed_days: ['measure', 'Case-days open after the first reply', IMPACT_HORIZON],

@@ -20,8 +20,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { hazardRatio, kaplanMeier } from '../src/survival.js';
 import {
-  armImpact, caseSubjects, experimentImpact, FOLLOW_DAYS, followCases, impactReport, periodOf,
-  ratioOf,
+  armImpact, caseRows, caseSubjects, engagedAt, experimentImpact, FOLLOW_DAYS, followCases,
+  impactReport, periodOf, ratioOf, stretch,
 } from '../src/impact.js';
 import { withImpact } from '../src/cogs/report.js';
 import {
@@ -216,8 +216,8 @@ describe('the Impact view\'s numbers', () => {
     assert.equal(q.faster.verdict, 'better');
     assert.ok(q.faster.effect.change > 1);
     assert.equal(q.faster.groups.with.median, 23.5);
-    assert.equal(q.likely.groups.with.mean, 1);
-    assert.equal(q.likely.groups.without.mean, 0);
+    assert.equal(q.likely.groups.with.week, 1);
+    assert.equal(q.likely.groups.without.week, 0);
     // Ada and Ben each answered on one kind of day only: no one to compare with themselves.
     assert.equal(q.response.effect, null);
     assert.equal(q.reach.effect, null);
@@ -246,6 +246,8 @@ describe('the impact as an experiment\'s metrics', () => {
     assert.deepEqual(counted, {
       answered: 1,
       worked: 1,
+      engaged: 0,
+      engaged_days: 0,
       followed: 1,
       resolved: 1,
       followed_days: 1,
@@ -253,7 +255,8 @@ describe('the impact as an experiment\'s metrics', () => {
       resolved_week: 1,
       escalated: 1,
       calmed: 1,
-      escalated_days: 0.25,
+      // From the start, when it was first high: calmed 8 hours after.
+      escalated_days: 8 / 24,
       waiting: 1,
       replied: 1,
       waiting_days: 2 / 24,
@@ -346,5 +349,85 @@ describe('every impact fact', () => {
     for (const [id, f] of impact) {
       assert.equal(f.horizon, FOLLOW_DAYS, id);
     }
+  });
+});
+
+describe('every engagement with opspile, whenever it came', () => {
+  it('splits a case\'s time where it was first worked with opspile', () => {
+    const c = { entry: 'e', org: 'acme' };
+    const origin = Date.parse('2026-12-01T00:00:00Z');
+    const base = {
+      origin, end: origin + 10 * H, now: origin + 40 * DAY, cluster: 'acme',
+    };
+    assert.deepEqual(stretch(c, { ...base, from: origin + 4 * H }), [
+      {
+        id: 'e', c: 'acme', a: 0, t: 4, e: false, x: 0,
+      },
+      {
+        id: 'e', c: 'acme', a: 4, t: 10, e: true, x: 1,
+      },
+    ]);
+    // Worked with opspile before it is counted from: with it all along; after it ended: never.
+    assert.deepEqual(stretch(c, { ...base, from: origin - H }).map((r) => r.x), [1]);
+    assert.deepEqual(stretch(c, { ...base, from: origin + 11 * H }).map((r) => r.x), [0]);
+    // Still open: followed for FOLLOW_DAYS, no event.
+    assert.deepEqual(stretch(c, { ...base, end: null, from: null }), [{
+      id: 'e', c: 'acme', a: 0, t: FOLLOW_DAYS * 24, e: false, x: 0,
+    }]);
+  });
+
+  it('counts a case worked with opspile after Adobe\'s first reply, from then on', () => {
+    const { cases, start } = oneCase({ replyBy: 2, resolvedAt: 50 });
+    cases[0].engagements.push({ t: start + 20 * H, opspile: true });
+    cases[0].engagements.sort((a, b) => a.t - b.t);
+    const t = engagedAt(cases[0], () => false);
+    assert.equal(t, start + 20 * H);
+    const r = caseRows(cases, () => t, start + 20 * DAY);
+    const shape = r.faster.map((x) => [x.a, x.t, x.x, x.e]);
+    assert.deepEqual(shape, [[0, 18, 0, false], [18, 48, 1, true]]);
+    // A post of someone who used opspile that day counts too.
+    assert.equal(engagedAt(cases[0], (person) => person === 2), start + 2 * H);
+  });
+
+  it('finds a pace that changes when a case is worked with opspile, as Cox does', () => {
+    const rnd = random(5);
+    const rows = [];
+    for (let c = 0; c < 50; c += 1) {
+      for (let i = 0; i < 15; i += 1) {
+        const id = `${c}:${i}`;
+        const from = rnd() < 0.7 ? -Math.log(1 - rnd()) * 60 : Infinity;
+        let t = -Math.log(1 - rnd()) / 0.01;
+        if (t > from) {
+          t = from - Math.log(1 - rnd()) / 0.02;
+        }
+        const stop = 20 + rnd() * 380;
+        const e = t <= stop;
+        const end = Math.min(t, stop);
+        if (from < end) {
+          rows.push({
+            id, c, a: 0, t: from, e: false, x: 0,
+          }, {
+            id, c, a: from, t: end, e, x: 1,
+          });
+        } else {
+          rows.push({
+            id, c, a: 0, t: end, e, x: 0,
+          });
+        }
+      }
+    }
+    const hr = hazardRatio(rows);
+    assert.ok(hr.ratio > 1.6 && hr.ratio < 2.5, `ratio ${hr.ratio}`);
+    assert.ok(hr.lo > 1.3 && hr.hi < 3.2);
+    // Counted as worked with opspile all along, the cases that were later look slower: they had
+    // to stay open long enough to be worked, and those hours are credited to opspile.
+    const ever = new Set(rows.filter((r) => r.x).map((r) => r.id));
+    const naive = hazardRatio(rows.filter((r) => r.a === 0).map((r) => {
+      const all = rows.filter((q) => q.id === r.id);
+      return {
+        ...r, t: all.at(-1).t, e: all.at(-1).e, x: ever.has(r.id) ? 1 : 0,
+      };
+    }));
+    assert.ok(naive.ratio < hr.ratio, `naive ${naive.ratio}`);
   });
 });

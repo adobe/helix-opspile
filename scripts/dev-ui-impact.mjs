@@ -131,11 +131,11 @@ export function seedImpact(DB, now = Date.now()) {
         if (resolves && resolved < now) {
           judged.run(key, 'resolved', 'clef', '', at(resolved), 0.85, null, at(resolved + 60000));
         }
-        // The agent, on most cases: a few tools before the first reply.
+        // The agent, on most cases: a few tools, whenever its turns come (not tied to the reply).
         if (rnd() < 0.85) {
           for (const t of TOOLS) {
             if (rnd() < (t === 'search_knowledge' ? 0.9 : 0.35)) {
-              tool.run(key, t, at(start + rnd() * (reply - start)));
+              tool.run(key, t, at(start + exp(4) * HOUR));
             }
           }
         }
