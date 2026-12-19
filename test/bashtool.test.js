@@ -178,6 +178,32 @@ describe('the computer\'s bash tool', () => {
     assert.equal(got.isError, true);
     assert.match(got.text, /partial/);
     assert.match(got.text, /Command timed out after 300 seconds \(the default\): give it a longer `timeout` if it needs one/);
+    // A long output that timed out says where all of it is.
+    const path = `${KERNEL_OUTPUT_DIR}/slow.log`;
+    const whole = numbered(5000);
+    const long = fakeWorkspace(() => {
+      offset += BASH_TIMEOUT * 1000;
+      return {
+        exitCode: 143,
+        stdout: numbered(2000, 3001),
+        stderr: '',
+        truncated: {
+          stdout: {
+            status: 'saved', path, totalBytes: bytesOf(whole), totalLines: 5000, firstLine: 3001,
+          },
+        },
+      };
+    }, { [path]: whole });
+    Date.now = () => realNow() + offset;
+    try {
+      got = await callBash(long, { command: 'make' });
+    } finally {
+      Date.now = realNow;
+    }
+    assert.equal(got.isError, true);
+    assert.ok(got.text.startsWith('line 1\n'));
+    assert.match(got.text, new RegExp(`the whole output is in ${path.replace(/\./g, '\\.')}`));
+    assert.match(got.text, /Command timed out after 300 seconds \(the default\)/);
   });
 
   it('runs `cmd` as the command, and says what it takes when none is given', async () => {

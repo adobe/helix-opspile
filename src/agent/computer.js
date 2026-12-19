@@ -173,14 +173,19 @@ export function computerEnv(workspace, { id = 'computer' } = {}) {
           options.onOutput(tail, context, { stream });
         }
       });
-      // The shell's answer to a run it stopped at `timeoutMs`.
-      const seconds = (Date.now() - started) / 1000;
-      if (options.timeout && timedOut(result.exitCode, seconds, options.timeout)) {
-        return err(new ExecutionError('timeout', 'timed out'));
-      }
       const saved = result.truncated && (result.truncated.stdout || result.truncated.stderr);
       const spillPath = saved ? saved.path
         : await spillOf(ws, `${result.stdout || ''}${result.stderr || ''}`, options.spill);
+      // The shell's answer to a run it stopped at `timeoutMs`: with the file of its output, as
+      // pi names it then too, so a long output that timed out says where all of it is.
+      const seconds = (Date.now() - started) / 1000;
+      if (options.timeout && timedOut(result.exitCode, seconds, options.timeout)) {
+        const timeout = new ExecutionError('timeout', 'timed out');
+        if (spillPath) {
+          timeout.spillPath = spillPath;
+        }
+        return err(timeout);
+      }
       return ok({ exitCode: result.exitCode, ...(spillPath ? { spillPath } : {}) });
     },
     // Nothing runs after a command: the shell answers at the end of each.
