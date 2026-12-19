@@ -2657,6 +2657,16 @@ changed and reloads when it is shown. Back after `AWAY_MS` (tab hidden or window
 from a frozen tab (`resume`), it reloads whether or not anything was noted (`GAP`), since what the
 rooms said meanwhile may never have arrived.
 
+**Talk.** idle → asking (the microphone, the audio context, the client secret) → live → over
+(`TalkSession` in `ui/talk.js`; [docs/models/TalkSession.tla](models/TalkSession.tla)). Start makes a
+session, Stop ends it at any time, while the browser asks for the microphone too. A session lets
+go of what it holds when it is stopped, and checks after each step that acquired something whether
+it was stopped meanwhile: then it lets go of that too and goes no further, so no microphone stays on
+and no audio context stays open (#1060). A step that fails (the microphone refused, the network, the
+socket closing) stops the session it is of, and the panel says so only while that session is the one
+on screen: a refusal that comes after Stop, or after another Start, is no one's news, and never
+stops the newer session. No transcript or state is kept; a reload starts afresh.
+
 **Sidebar message links.** unknown → asked → a thread, or none; asked → unknown after a failure
 (`sideLinked`, `resolveSideLink`, `sideLinks` and `sideLinksAsked` in `ui/inbox.js`). A link in a
 sidebar message to a Slack, Teams or Discord message is asked about when a drawing first meets it
