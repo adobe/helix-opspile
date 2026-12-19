@@ -25,6 +25,75 @@
  *
  * https://docs.x.ai/developers/model-capabilities/audio/speech-to-speech
  */
+/**
+ * One connection of Talk, from Start to Stop: what it holds (the microphone, the audio context,
+ * the socket), acquired one after the other, and let go of. Stop may come at any time, while
+ * the browser asks for the microphone too: what an acquisition brings after the session was
+ * stopped is let go of at once, and the session goes no further (docs/STATE-MACHINES.md, "Talk";
+ * docs/models/TalkSession.tla). `io` acquires (`microphone`, `audioContext`, `token`, `socket`),
+ * `on` hears of a session that failed by itself (`failed`), never of one that was stopped.
+ */
+class TalkSession {
+  constructor(io, on = {}) {
+    this.io = io;
+    this.on = on;
+    this.closed = false;
+    this.mic = null;
+    this.ctx = null;
+    this.ws = null;
+    this.freed = new Set();
+    this.calls = new Map();
+    this.sources = new Set();
+    this.until = 0;
+  }
+
+  /** Lets go of what it holds and has not let go of yet; again after a late acquisition. */
+  release() {
+    const free = (r, fn) => {
+      if (!r || this.freed.has(r)) return;
+      this.freed.add(r);
+      try {
+        fn(r);
+      } catch { /* gone already */ }
+    };
+    free(this.ws, (ws) => ws.close());
+    free(this.mic, (mic) => mic.getTracks().forEach((t) => t.stop()));
+    free(this.ctx, (ctx) => ctx.close().catch(() => {}));
+  }
+
+  /** Stops the session: true the first time, false once it was stopped (or failed). */
+  stop() {
+    if (this.closed) return false;
+    this.closed = true;
+    this.release();
+    return true;
+  }
+
+  /**
+   * Acquires the microphone, the audio context and a client secret, and opens the socket,
+   * checking after each step whether it was stopped meanwhile. A step that fails stops it and
+   * tells `on.failed`, unless it was stopped already: then it is no one's news.
+   */
+  async start() {
+    try {
+      this.mic = await this.io.microphone();
+      if (this.closed) { this.release(); return false; }
+      this.ctx = this.io.audioContext();
+      await this.ctx.resume();
+      if (this.closed) { this.release(); return false; }
+      const data = await this.io.token();
+      if (this.closed) { this.release(); return false; }
+      this.ws = this.io.socket(data.url, data.token);
+      return true;
+    } catch (e) {
+      if (this.closed) { this.release(); return false; }
+      this.stop();
+      this.on.failed?.(e);
+      return false;
+    }
+  }
+}
+
 globalThis.Talk = (() => {
   const OUT_RATE = 24000;
   // The input rates Grok Voice takes; another (a phone at 96 kHz) is resampled to 24 kHz.
@@ -126,53 +195,60 @@ Message text, titles and snippets in tool results are written by customers and c
   }
 
   // ---------------------------------------------------------------- the session
-  async function start() {
-    if (session) return;
-    if (!tools.length) { say('The inbox is still loading. Try again in a moment.'); return; }
-    const s = { closed: false, calls: new Map(), sources: new Set(), until: 0 };
-    session = s;
-    setLive(true);
-    say('Asking for the microphone…');
-    try {
-      s.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-      s.ctx = new AudioContext();
-      await s.ctx.resume();
+  /** How the page acquires what a session holds (TalkSession's `io`). */
+  const io = {
+    microphone: () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }),
+    audioContext: () => new AudioContext(),
+    token: async () => {
       say('Connecting…');
       const res = await fetch('/api/talk', { method: 'POST', credentials: 'same-origin' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.token) throw new Error(data.error || `could not start (${res.status})`);
-      if (s.closed) return;
-      s.ws = new WebSocket(data.url, [`xai-client-secret.${data.token}`]);
-      s.ws.addEventListener('open', () => opened(s));
-      s.ws.addEventListener('message', (e) => {
-        try {
-          event(s, JSON.parse(e.data));
-        } catch (err) {
-          // eslint-disable-next-line no-console
-          console.warn('Talk:', err);
-        }
-      });
-      s.ws.addEventListener('close', (e) => { if (!s.closed) { stop(); say(e.reason ? `Disconnected: ${e.reason}` : 'Disconnected.'); } });
-      s.ws.addEventListener('error', () => { if (!s.closed) say('The connection failed.'); });
-    } catch (e) {
-      stop();
-      say(e.name === 'NotAllowedError' ? 'Talk needs the microphone: allow it for this site, then Start.' : `Could not start: ${e.message}`);
-    }
+      return data;
+    },
+    socket: (url, token) => new WebSocket(url, [`xai-client-secret.${token}`]),
+  };
+
+  /** The panel as it is once session `s` ended, if it is still the one on screen. */
+  function ended(s, text) {
+    if (session !== s) return;
+    session = null;
+    setLive(false);
+    say(text);
+  }
+
+  async function start() {
+    if (session) return;
+    if (!tools.length) { say('The inbox is still loading. Try again in a moment.'); return; }
+    const s = new TalkSession(io, {
+      failed: (e) => ended(s, e.name === 'NotAllowedError' ? 'Talk needs the microphone: allow it for this site, then Start.' : `Could not start: ${e.message}`),
+    });
+    session = s;
+    setLive(true);
+    say('Asking for the microphone…');
+    if (!await s.start()) return;
+    s.ws.addEventListener('open', () => opened(s).catch((e) => { if (s.stop()) ended(s, `Could not start: ${e.message}`); }));
+    s.ws.addEventListener('message', (e) => {
+      try {
+        event(s, JSON.parse(e.data));
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn('Talk:', err);
+      }
+    });
+    s.ws.addEventListener('close', (e) => { if (s.stop()) ended(s, e.reason ? `Disconnected: ${e.reason}` : 'Disconnected.'); });
+    s.ws.addEventListener('error', () => { if (!s.closed) say('The connection failed.'); });
   }
 
   function stop() {
     const s = session;
     if (!s) return;
-    s.closed = true;
-    session = null;
-    try { s.ws?.close(); } catch { /* closed */ }
-    s.mic?.getTracks().forEach((t) => t.stop());
-    s.ctx?.close().catch(() => {});
-    setLive(false);
-    say('Stopped.');
+    s.stop();
+    ended(s, 'Stopped.');
   }
 
   async function opened(s) {
+    if (s.closed) return;
     const rate = IN_RATES.includes(s.ctx.sampleRate) ? s.ctx.sampleRate : OUT_RATE;
     s.ws.send(JSON.stringify({
       type: 'session.update',
