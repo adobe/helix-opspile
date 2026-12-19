@@ -628,7 +628,10 @@ describe('bash, of output pi cuts that the Workspace kept whole', () => {
     }, ['computer']);
     await withPi([ext], async (run) => {
       const told = await asModel(run, 'bash', { command: 'make-up-output' });
-      assert.match(told, /Output truncated to its end/);
+      // Its first lines and its last, with where all of it is between them (src/agent/bashtool.js).
+      assert.ok(told.startsWith('row 1 made-up output'));
+      assert.match(told, /row 1100 made-up output/);
+      assert.match(told, /left out here; the whole output is in \/workspace\/\.computer\/output\/bash\.[0-9a-f-]+\.log/);
       assert.match(told, /Full output: \/workspace\/\.computer\/output\/bash\.[0-9a-f-]+\.log/);
       const { got } = await asScript(run, 'bash', { command: 'make-up-output' }, '{ path: v.fullOutputPath, truncated: v.truncated, end: v.output.slice(-20) }');
       assert.ok(got.path.startsWith(`${KERNEL_OUTPUT_DIR}/bash.`), got.path);

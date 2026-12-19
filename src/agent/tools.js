@@ -11,7 +11,6 @@
  */
 
 import { defineExtension, defineTool, section } from '@earendil-works/pi-durable';
-import { createBashTool } from '@earendil-works/pi-durable/tools';
 import { Type } from 'typebox';
 import { platformName, portalGroup } from '../platforms.js';
 import {
@@ -26,6 +25,7 @@ import {
   draftLength, lengthNote, LIMITS, postLengthNote, TYPICAL,
 } from './draftlength.js';
 import { COMPUTER_CWD } from './computer.js';
+import { createComputerBash } from './bashtool.js';
 import { UPLOADS_DIR } from '../threadfiles.js';
 import {
   config, deleteRule, deleteTech, GLOBAL_TEAM, saveRule, saveTech, techNames, testRule,
@@ -2549,7 +2549,9 @@ export function agentToolsExtension(ctx, tools) {
       const all = `${guide}\n\n${kb ? KB_REQUEST_BASH : REQUEST_BASH}`;
       return note ? `${all}\n\n${note}` : all;
     }));
-    const bash = createBashTool({
+    // pi's, with a default timeout, both ends of a long output and other harnesses' names for
+    // its arguments (src/agent/bashtool.js).
+    const bash = createComputerBash({
       prepare: async (execution, api) => {
         const no = await kbRefused('bash', api, { write: true });
         if (no) {
