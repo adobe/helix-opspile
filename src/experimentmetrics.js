@@ -159,19 +159,21 @@ export const FACTS = {
   },
   // How opspile got the arm's cases moving (src/impact.js `armImpact`, the Impact view's): from
   // Adobe's first reply, each case followed for up to FOLLOW_DAYS, resolved or not. A pace is a
-  // count over its case-days at risk.
+  // count over its case-days at risk. Nothing after the window's end and FOLLOW_DAYS counts
+  // (src/impact.js `armImpact`), so every one of them, the cases counted too (a first reply may
+  // come late), says it is final then.
   ...impactFacts({
-    answered: ['units', 'Cases answered by Adobe'],
-    worked: ['count', 'Cases worked with opspile'],
-    followed: ['units', 'Cases followed from the first reply'],
+    answered: ['units', 'Cases answered by Adobe', IMPACT_HORIZON],
+    worked: ['count', 'Cases worked with opspile', IMPACT_HORIZON],
+    followed: ['units', 'Cases followed from the first reply', IMPACT_HORIZON],
     resolved: ['count', 'Cases resolved after the first reply', IMPACT_HORIZON],
     followed_days: ['measure', 'Case-days open after the first reply', IMPACT_HORIZON],
-    week_cases: ['units', 'Cases a week past the first reply', 7],
-    resolved_week: ['count', 'Resolved within a week of the first reply', 7],
-    escalated: ['units', 'Cases high or critical at the first reply'],
+    week_cases: ['units', 'Cases a week past the first reply', IMPACT_HORIZON],
+    resolved_week: ['count', 'Resolved within a week of the first reply', IMPACT_HORIZON],
+    escalated: ['units', 'Cases high or critical at the first reply', IMPACT_HORIZON],
     calmed: ['count', 'Escalated cases calmed or resolved', IMPACT_HORIZON],
     escalated_days: ['measure', 'Case-days escalated', IMPACT_HORIZON],
-    waiting: ['units', 'Cases waiting for a first reply'],
+    waiting: ['units', 'Cases waiting for a first reply', IMPACT_HORIZON],
     replied: ['count', 'Cases given a first reply', IMPACT_HORIZON],
     waiting_days: ['measure', 'Case-days waiting for a first reply', IMPACT_HORIZON],
   }),
