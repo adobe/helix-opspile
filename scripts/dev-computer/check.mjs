@@ -54,7 +54,8 @@ import { build, missingFrom, objectsOf } from '../computer-images.mjs';
  * The checks: `command` runs on the kernel with `image` (slicc by default), on a computer of
  * its own per image (so a check does not reboot another's kernel) or of its own `thread`, with
  * `uploads` (`{ name: text }`) put there first, and passes when its output matches `match`
- * (stdout, then stderr) and its exit code is 0.
+ * (stdout, then stderr) and its exit code is 0. With `tool`, the output is what the model reads
+ * of the command, run by the agent's bash tool.
  */
 const ORIGINAL = 'line 1\nERROR boom\n';
 
@@ -286,6 +287,16 @@ export const CHECKS = [
     command: "printf 'digraph { a -> b }' | dot -Tsvg | grep -c 'class=\"node\"'; printf 'digraph { a -> b }' | dot -Tjson | grep -c '\"name\": \"a\"'",
     match: /^2\n1\n$/,
   },
+  {
+    // What the model reads of a long output, through the agent's bash tool
+    // (src/agent/toolresults.js): its first third from the file the Workspace saved (it keeps
+    // the last 2000 lines), the rest from its end, and between them the lines left out and the
+    // sed that prints them.
+    name: 'bash tool: a long output keeps both ends, and says how to print the rest',
+    tool: true,
+    command: 'seq 1 30000',
+    match: /^1\n2\n(\d+\n)*666\n\[… lines 667–28667 of 30000 omitted \([\d.]+KB\); sed -n '667,28667p' \/workspace\/\.computer\/output\/\S+ prints them …\]\n28668\n(\d+\n)*30000\n$/,
+  },
 ];
 
 /**
@@ -502,6 +513,7 @@ export async function runCheck(origin, check, { token, run, retry = {} }) {
         command: check.command,
         image,
         timeout: check.timeout || 60,
+        ...(check.tool ? { tool: true } : {}),
       }),
     }, {
       ...retry,

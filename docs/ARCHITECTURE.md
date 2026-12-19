@@ -5911,35 +5911,54 @@ there (no account, no sign-up, nothing submitted past the gate). The
 bridge is an `ExecutionEnv` for pi-durable whose `exec` is `workspace.runtime.exec`; pi's file
 tools are not installed, so the rest of the environment answers `not_supported`.
 
-The tool is pi's `bash` with three changes (`src/agent/bashtool.js`) that the harness
-leaderboard's trajectories argue for ([Oppi](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har),
+The tool is pi's `bash`, and what it answers is `toolResults` of
+[@ai-ecoverse/pi-durable-extras](https://github.com/ai-ecoverse/pi-durable-extras) (`/tool-results`,
+shared with slicc-agent, `src/agent/toolresults.js`), after what the harness leaderboard's
+trajectories argue for ([Oppi](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har),
 Hugging Face's Pi plugin built from them):
 
-- **A default timeout** of 300 seconds (`BASH_TIMEOUT`), which the description names. pi's has
-  none, so a command that hung (a curl without `--max-time`, a page that never loads) held the
-  turn. A command the kernel stopped at it fails with what it printed and says the time was the
-  default and how to ask for more (`timeout`).
+- **A default timeout** of 300 seconds (`BASH_TIMEOUT`, the package's `timeout`), which the
+  description and the `timeout` parameter name. pi's has none, so a command that hung (a curl
+  without `--max-time`, a page that never loads) held the turn. The kernel stops it
+  (`computerEnv`'s `timeoutMs`), and it fails with what it printed, the file of a long output, and
+  `Command timed out after 300 seconds (the default): give it a longer timeout if it needs one, or
+  make it quicker.`
 - **Both ends of a long output.** pi keeps the last 50 KB or 2000 lines, so the first error, a
   curl's headers or a document's start were gone. Past that bound the model is shown the first
-  third of it from the beginning and the rest from the end, with a line between them that says
-  how many lines and KB were left out and the file that has all of it. Where the Workspace cut a
-  stream to its end (past 64 KB or 2000 lines) and saved it, the computer reads the stream's
-  beginning from that file (`headOf`, a ranged read of a third of the bound) and gives it with
-  what lies between as an omission (pi's `skipped`); only to a caller that keeps all of its
-  output (no `window`), as pi's own bash, which keeps the end, would drop it. A script gets the
-  same text as its `output`.
-- **Other harnesses' names** for the arguments: `cmd` and `script` for `command`,
-  `timeoutSeconds`, `timeout_seconds`, `timeoutMs` and `timeout_ms` for `timeout`. A call without
-  a command fails with what the tool takes and what the call gave, by name.
+  third of it from the beginning and the rest from the end, with one line between them:
+  `[… lines 667–3668 of 5001 omitted (29.0KB); sed -n '667,3668p' <file> prints them …]`, the
+  file being the one pi names (`Full output:`). Where the Workspace cut a stream to its end (past
+  64 KB or 2000 lines) and saved it, the computer reads the stream's beginning from that file
+  (`headOf`, a ranged read of a third of the bound) and gives it with what lies between as an
+  omission (pi's `skipped`), which the package counts in the note; only to a caller that keeps all
+  of its output (no `window`), as pi's own bash, which keeps the end, would drop it. The
+  Workspace saves each stream in a file of its own, and the note counts lines from the start of
+  the output, so a cut stderr goes before stdout when only it was cut: then the note's lines are
+  its file's. Where both were cut, the file is stdout's, and `sed` prints what was left out of
+  it, not of stderr. A line rewritten with `\r` (a progress bar) keeps its last frame. A script
+  gets the same text as its `output`.
+- **Other harnesses' names** for the arguments: `cmd` and `script` for `command`;
+  `timeoutSeconds`, `timeout_seconds`, `timeout_sec` and `timeout_s` for `timeout`, and
+  `timeoutMs` and `timeout_ms` in milliseconds.
+- **What a tool takes.** A call to any tool of opspile's own extensions (`opspile`,
+  `opspile-tools`, `opspile-kb-chat`) whose arguments do not fit gets, after pi's message, a
+  line like `bash takes: command (string, required), timeout (number, optional); this call gave
+  path.` The MCP servers' tools and code mode's are not given it.
+
+The package's edit diffs, write summaries and named images are for pi's `edit`, `write` and
+`read`, which the agents do not have; `view_image` and `read_file` name the file before its
+picture themselves. Its live flush of a partial line (`setTimer`) is not given: the computer hands
+a command's output over once it ended (the Workspace's `result()`), and nothing shows a running
+command's output, only that it runs (`src/agent/turn.js`).
 
 They came in the prompt experiment's window (2026-12-09 to 12-23, "A short prompt"), in both arms
 alike: the tool's description is the same in both, and so is what it answers.
 
-What else the post found is in place already or does not apply: `view_image` and `read_file`
-name the file before its picture; pi-ai drops only another model's thinking from the history;
-the tool's errors say why (an exit code, the timeout). The post's "leave background processes
-alive on a timeout" is not done: the kernel's timeout ends the command's whole process group, as
-it did for a call that gave one, and the agents start no servers for anything to check later.
+What else the post found is in place already or does not apply: pi-ai drops only another model's
+thinking from the history; the tool's errors say why (an exit code, the timeout). The post's
+"leave background processes alive on a timeout" is not done: the kernel's timeout ends the
+command's whole process group, as it did for a call that gave one, and the agents start no
+servers for anything to check later.
 
 `/workspace/uploads` is read-only and holds the files attached to the thread's messages
 (`src/threadfiles.js`). Every file is copied to the `FILES` bucket, under

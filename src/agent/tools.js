@@ -10,7 +10,10 @@
  * governing permissions and limitations under the License.
  */
 
-import { defineExtension, defineTool, section } from '@earendil-works/pi-durable';
+import {
+  defineExtension, defineTool, section, wrapTool,
+} from '@earendil-works/pi-durable';
+import { createBashTool } from '@earendil-works/pi-durable/tools';
 import { Type } from 'typebox';
 import { platformName, portalGroup } from '../platforms.js';
 import {
@@ -25,7 +28,7 @@ import {
   draftLength, lengthNote, LIMITS, postLengthNote, TYPICAL,
 } from './draftlength.js';
 import { COMPUTER_CWD } from './computer.js';
-import { createComputerBash } from './bashtool.js';
+import { withToolResults } from './toolresults.js';
 import { UPLOADS_DIR } from '../threadfiles.js';
 import {
   config, deleteRule, deleteTech, GLOBAL_TEAM, saveRule, saveTech, techNames, testRule,
@@ -1875,7 +1878,7 @@ export function opspileExtension(ctx) {
     tools.push(feedbackTool(ctx, by));
   }
 
-  return defineExtension({ name: 'opspile', sections, tools: fitTools(tools, FIT) });
+  return withToolResults(defineExtension({ name: 'opspile', sections, tools: fitTools(tools, FIT) }));
 }
 
 const POSTING = `The team turned on post_message for this channel: you may post a reply in the thread yourself, right away, as the opspile app. This replaces "you never talk to the customer yourself" above, and the draft is then not the only thing you can change.
@@ -2415,6 +2418,8 @@ export function agentToolsExtension(ctx, tools) {
   const on = new Set(tools || []);
   const sections = [];
   const list = [];
+  // What the extension changes of its tools as the agent sees them: after toolResults'.
+  const wraps = [];
   const kb = !ctx.hasThread;
   const chatIn = async (session) => (kb && ctx.chatOf ? ctx.chatOf(session) : null);
   // Why a knowledge-base agent may not do this here (`write`: it changes something), or null.
@@ -2549,9 +2554,9 @@ export function agentToolsExtension(ctx, tools) {
       const all = `${guide}\n\n${kb ? KB_REQUEST_BASH : REQUEST_BASH}`;
       return note ? `${all}\n\n${note}` : all;
     }));
-    // pi's, with a default timeout, both ends of a long output and other harnesses' names for
-    // its arguments (src/agent/bashtool.js).
-    const bash = createComputerBash({
+    // pi's; what it answers (a default timeout, both ends of a long output, other harnesses'
+    // names for its arguments) is pi-durable-extras' (src/agent/toolresults.js).
+    const bash = createBashTool({
       prepare: async (execution, api) => {
         const no = await kbRefused('bash', api, { write: true });
         if (no) {
@@ -2561,8 +2566,9 @@ export function agentToolsExtension(ctx, tools) {
       },
     });
     // In the tool's own words, so that the short prompt, which leaves the computer to `guide`,
-    // says it too.
-    list.push({ ...bash, description: `${bash.description} ${NO_RUNTIMES}` });
+    // says it too: after the description toolResults gives it.
+    list.push(bash);
+    wraps.push(wrapTool(bash, (tool) => ({ ...tool, description: `${tool.description} ${NO_RUNTIMES}` })));
     list.push(defineTool({
       name: 'view_image',
       description: `Look at a picture on your computer, such as a screenshot playwright-cli took: a path in your working directory, PNG, JPEG, GIF or WebP, up to ${MAX_IMAGE_BYTES / 1024 / 1024} MB and ${MAX_IMAGE_SIDE} pixels a side. update_draft and post_message take pictures as \`files\`.`,
@@ -2896,7 +2902,9 @@ export function agentToolsExtension(ctx, tools) {
     sections.push(...memory.sections);
     list.push(...memory.tools);
   }
-  return defineExtension({ name: 'opspile-tools', sections, tools: fitTools(list, FIT) });
+  return withToolResults(defineExtension({
+    name: 'opspile-tools', sections, tools: fitTools(list, FIT), wraps,
+  }));
 }
 
 /** What the agent is told in a conversation of its knowledge base's sidebar (src/kbchat.js). */
@@ -3487,7 +3495,7 @@ export function kbChatExtension(ctx) {
   } else if (String(ctx.name || '').startsWith('kb:')) {
     tools.push(productIconTool(ctx, chatIn));
   }
-  return defineExtension({ name: 'opspile-kb-chat', sections, tools: fitTools(tools, FIT) });
+  return withToolResults(defineExtension({ name: 'opspile-kb-chat', sections, tools: fitTools(tools, FIT) }));
 }
 
 /**

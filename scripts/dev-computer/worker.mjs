@@ -22,13 +22,16 @@
  *   curl localhost:8788 -d '{"command":"uname -a"}'
  *   curl localhost:8788 -d '{"command":"sqlite3 --version","image":"data"}'
  *   curl localhost:8788 -d '{"command":"sleep 9","timeout":2}'
+ *   curl localhost:8788 -d '{"command":"seq 1 30000","tool":true}'
  *   curl 'localhost:8788?thread=other' -d '{"command":"ls -la"}'
  *   curl localhost:8788/uploads -d '{"a.log":"line 1\nERROR boom\n"}'
  *   curl localhost:8788/shell -d '{}'        # what the agent is told its shell has
  *
  * `image` changes the computer's image, as a team's choice does at the agent's next message
  * (`changeImage`), and stays until the next change; `cache`
- * (`{ mib, fileMib }`) sizes the isolate's image cache (src/agent/image.js). `/uploads`
+ * (`{ mib, fileMib }`) sizes the isolate's image cache (src/agent/image.js). `tool` runs the
+ * command as the agent's bash tool, and answers what the model reads of it as `stdout`
+ * (src/agent/toolresults.js). `/uploads`
  * puts files into the read-only uploads of the thread. `/reads` answers what the isolate asked
  * of the images bucket and keeps, and `/drop` ends the agent's kernel.
  * Each `thread` is an agent of its own, with its own files. With the secret `GITHUB_TOKEN`,
@@ -41,13 +44,57 @@
  * in `x-opspile-computer-token`. Without the secret, it answers nothing but 403.
  */
 
+import { defineExtension } from '@earendil-works/pi-durable';
+import { createBashTool } from '@earendil-works/pi-durable/tools';
 import { ThreadAgent } from '../../src/agent/agent.js';
 import { forgetImages, imageReads, sizeImageCache } from '../../src/agent/image.js';
 import { forward } from '../../src/agent/secrets.js';
+import { withToolResults } from '../../src/agent/toolresults.js';
 import { mountList } from '../../src/threadfiles.js';
 import { devEnv, devSecrets } from './secrets.mjs';
 
 const MiB = 1024 * 1024;
+
+/**
+ * pi's bash tool with `vars` in its shell, and what toolResults makes of it, as the harness
+ * wraps it where the agent's extensions are selected (src/agent/tools.js).
+ */
+function bashTool(vars) {
+  const ext = withToolResults(defineExtension({
+    name: 'dev-computer',
+    tools: [createBashTool({ prepare: (execution) => Object.assign(execution.env, vars) })],
+  }));
+  return ext.wraps.filter((w) => w.tool === 'bash').reduce((tool, w) => w.wrap(tool), ext.tools[0]);
+}
+
+/**
+ * What the model reads of `command` run by the bash tool on `env` (an ExecutionEnv), as
+ * computerEnv's answer is shaped for the check: the text as `stdout`, and the diagnostics.
+ */
+async function asTool(env, command, { timeout, vars }) {
+  const diagnostics = [];
+  const api = {
+    env,
+    output: () => {},
+    diagnostic: (d) => diagnostics.push(d),
+    retainedOutput: () => ({ text: '', truncated: false }),
+  };
+  const args = { command, ...(timeout ? { timeout: Number(timeout) } : {}) };
+  const context = { abortSignal: new AbortController().signal };
+  const result = await bashTool(vars).execute(args, api, context);
+  const text = (result.output || []).map((c) => c.text || '').join('');
+  const all = [...diagnostics, ...(result.diagnostics || [])];
+  // A command that did not end with an exit code (a timeout): its error, as computerEnv's.
+  const failed = result.isError && !result.structuredOutput;
+  const message = all.map((d) => d.message).join('; ');
+  return {
+    exitCode: result.structuredOutput ? result.structuredOutput.exitCode : 1,
+    ...(failed ? { error: 'tool_error', message } : {}),
+    stdout: text,
+    stderr: '',
+    diagnostics: all.map((d) => `[${d.severity}] ${d.message}`),
+  };
+}
 
 export class ComputerAgent extends ThreadAgent {
   /**
@@ -65,7 +112,7 @@ export class ComputerAgent extends ThreadAgent {
    * sizes it first.
    */
   async exec({
-    command, image, timeout, env, cache,
+    command, image, timeout, env, cache, tool,
   }) {
     if (cache) {
       // A cache of its own: what the isolate kept for another agent is forgotten first.
@@ -80,6 +127,16 @@ export class ComputerAgent extends ThreadAgent {
     const output = { stdout: '', stderr: '' };
     const started = Date.now();
     const vars = { ...devEnv(this.env), ...(env || {}) };
+    if (tool) {
+      const told = await asTool(this.computer(), String(command), { timeout, vars });
+      return {
+        image: this.image,
+        ms: Date.now() - started,
+        ...told,
+        sqliteBytes: this.ctx.storage.sql.databaseSize,
+        images: imageReads(),
+      };
+    }
     const res = await this.computer().exec(String(command), {
       ...(timeout ? { timeout: Number(timeout) } : {}),
       ...(Object.keys(vars).length ? { env: vars } : {}),
@@ -168,7 +225,7 @@ export default {
       }
     }
     if (request.method !== 'POST') {
-      return new Response('POST { command, image?, timeout?, env?, cache? }, /uploads { name: text }, /shell, /reads or /drop\n', { status: 405 });
+      return new Response('POST { command, image?, timeout?, env?, cache?, tool? }, /uploads { name: text }, /shell, /reads or /drop\n', { status: 405 });
     }
     const thread = url.searchParams.get('thread') || 'dev';
     const agent = env.AGENTS.get(env.AGENTS.idFromName(`dev:${thread}`));

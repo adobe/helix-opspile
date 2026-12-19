@@ -218,6 +218,33 @@ describe('the checks of the stage computer', () => {
     assert.ok(t <= 10_000);
   });
 
+  it('ask for what the model reads where a check is the bash tool\'s', async () => {
+    const check = CHECKS.find((c) => c.tool);
+    const lines = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}\n`).join('');
+    const note = '[… lines 667–28667 of 30000 omitted (163.6KB); sed -n \'667,28667p\' /workspace/.computer/output/x.stdout.log prints them …]\n';
+    const bodies = [];
+    const answers = [`${lines(1, 666)}${note}${lines(28668, 30000)}`, lines(28001, 30000)];
+    fakeWorker(new Map(), {
+      exec: (body) => {
+        bodies.push(body);
+        return { exitCode: 0, stdout: answers.shift() };
+      },
+    });
+    assert.equal((await runCheck(ORIGIN, check, { run: 'r1' })).ok, true);
+    // Only its end, as pi's own bash would show it, is not.
+    assert.equal((await runCheck(ORIGIN, check, { run: 'r1' })).ok, false);
+    assert.deepEqual(bodies.map((b) => b.tool), [true, true]);
+    const qjs = CHECKS.find((c) => c.name === 'qjs');
+    fakeWorker(new Map(), {
+      exec: (body) => {
+        bodies.push(body);
+        return { exitCode: 0, stdout: '42\n' };
+      },
+    });
+    await runCheck(ORIGIN, qjs, { run: 'r1' });
+    assert.equal('tool' in bodies[2], false);
+  });
+
   it('run on a computer of their own when they name a thread, before grep runs anywhere', async () => {
     const check = CHECKS.find((c) => c.thread === 'first-read');
     assert.ok(check.command.includes('git clone') && check.command.endsWith('grep -c "{"'));
