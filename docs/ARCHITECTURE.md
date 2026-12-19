@@ -7006,8 +7006,8 @@ answers five questions for the cases worked with opspile against those worked wi
 
 - **faster**: is a case resolved sooner after Adobe's first reply?
 - **likely**: is it resolved within a week of that reply more often?
-- **deescalate**: does a case that was high or critical at the reply calm down sooner (its
-  urgency falls below what it was, or it is resolved)?
+- **deescalate**: does a case that was high or critical calm down sooner (its urgency falls
+  below what it was, or it is resolved), from the first time it was?
 - **response**: does a person answer a customer who waits (in the period's cases) sooner on the
   days they use opspile than on their days without it?
 - **reach**: does a person reach more customers (distinct ones they posted to) on the days they
@@ -7023,52 +7023,68 @@ misses days and leans to the days they posted; the view says from when sign-ins 
 
 A **case** is an inbox entry of a customer's channel (not a vendor's, as the posts that reach
 customers are not: `CUSTOMERS`) whose root is in the period, from its customer's first message. It
-is **worked with opspile** when the first person from Adobe to reply used opspile that day, or the
-agent posted the reply. The case is followed from that reply, for up
-to 30 days: what decides its group is known by then, so a case that lasts longer has no more
-chances to get into a group. Its resolution is the first resolved judgement after the reply, and
-its urgency at a time the latest judgement then (the agent's where it is later than Clef's).
+is **worked with opspile** from the first time anyone from Adobe worked it with opspile
+(`engagedAt`), whenever that came, before Adobe's first reply, with it or long after: a post of
+someone who used opspile that day, a post as the app or sent from opspile, the agent's own post, a
+message to its agent in the sidebar, a decision on its agent's draft. People work a case with
+opspile all along, not only at its first reply, so every engagement counts. A case is followed from
+Adobe's first reply (`faster`, `likely`) or from the first time it was high or critical
+(`deescalate`), for up to 30 days. Its time before it was first worked with opspile counts as
+without it, its time after as with it (`stretch`: the case is two rows of src/survival.js, the
+counting-process form of a covariate that changes). Grouping a case by whether it was ever worked
+with opspile would credit opspile with the hours before it was, which a case that stays open
+longer has more of: the ever-worked ones would look slower for having lasted long enough to be
+worked. Its resolution is the first resolved judgement after the reply, and its urgency at a time
+the latest judgement then (the agent's where it is later than Clef's).
 `response` and `reach` compare each person with themselves: only the people with days of both
 kinds count, each a cluster.
 
 A time to an event is compared by the **pace** of the two groups (`src/survival.js`
 `hazardRatio`): at any moment, how much likelier a case still waiting is to get there next with
 opspile than without. Every case is counted for as long as it was followed, resolved or not (a
-median does not exist while fewer than half are resolved, which is most of the time). It is the
-log-rank test's estimate (Peto's), its 95% interval from the subjects' score residuals summed by
-customer, so that a few large customers do not make it look surer than it is. A share and a count
-per day are the ratio of the groups' means, each customer (or person) a cluster
-(`experimentmetrics.js` `clustered`). A comparison with fewer than 10 subjects or 5 events a side,
-or 5 clusters, has no answer, never "no change".
+median does not exist while fewer than half are resolved, which is most of the time). It is Cox's
+estimate of the one covariate (Breslow's ties), with entry times, its 95% interval from the rows'
+score residuals summed by customer (a case's two rows together), so that a few large customers do
+not make it look surer than it is. Each side's median and shares are its own Kaplan–Meier curve, a
+case that joined it late counted from then (Simon and Makuch). **likely** is the share resolved
+within a week from those curves, group against group, its 95% interval from 200 resamples of the
+customers (60 for each driver), the same on every run. A count per day is the ratio of the groups'
+means, each person a cluster (`experimentmetrics.js` `clustered`). A comparison with fewer than 10
+subjects or 5 events a side, or 5 clusters, has no answer, never "no change".
 
-These compare; they do not prove. The people, customers and cases that come to opspile may differ
-in other ways. Below the questions, **what moves them**: each experiment's arm against its
-baseline, over the cases that began in its window (assigned at random, so a difference is what the
-arm did; `response` there is the pace of the case's first reply), and each agent tool used before
-the first reply against the cases whose agent used others then (`response`: from an hour after the
-customer wrote). The tools are not assigned at random: theirs is an association, not a cause.
-`reach` is a person's, which arms and tools are not.
+These compare; they do not prove. The people, customers and cases that come to opspile may differ in
+other ways. Below the questions, **what moves them**: each experiment's arm against its baseline,
+over the cases that began in its window (assigned at random, so a difference is what the arm did, an
+arm a case's all along; `response` there is the pace of the case's first reply), and each agent
+tool: a case's time from its agent's first use of the tool on, against its time before, counted from
+its agent's first use of any tool (a case with its agent at work), whenever it came. The tools are
+not assigned at random: theirs is an association, not a cause. `reach` is a person's, which arms and
+tools are not.
 
-**Impact as an experiment's metrics** (migration 20261218200800). The same cases, counted per arm of every
-experiment with its window in the period (src/experiments.js's and the admin team's model
-comparisons, a pinned one's arm the thread's pin), are facts of the metrics' catalog
-(`impact_*` in `src/experimentmetrics.js` FACTS; `experimentImpact`, read with the outcomes by
-`src/cogs/report.js` `periodExperiments`, each arm's `outcomes.impact`), so a new experiment's plan
-can name them: *resolution pace* (cases resolved after Adobe's first reply per case-day open after
-it), *resolved within a week of the reply*, *de-escalation pace* (escalated cases calmed or
-resolved per case-day escalated), *first reply pace* (cases given a first reply per case-day
-waiting for it), and *worked with opspile* (leading: the share of answered cases whose first
-replier used opspile that day, or whose reply was the agent's). A pace is a count over the
-case-days at risk, every case followed for up to 30 days resolved or not: a Poisson rate, its
+**Impact as an experiment's metrics** (migrations 20261218200800, 20261219120337). The same cases,
+counted per arm of every experiment with its window in the period (src/experiments.js's and the
+admin team's model comparisons, a pinned one's arm the thread's pin), are facts of the metrics'
+catalog (`impact_*` in `src/experimentmetrics.js` FACTS; `experimentImpact`, read with the outcomes
+by `src/cogs/report.js` `periodExperiments`, each arm's `outcomes.impact`), so a new experiment's
+plan can name them: *resolution pace* (cases resolved after Adobe's first reply per case-day open
+after it), *resolved within a week of the reply*, *de-escalation pace* (escalated cases calmed or
+resolved per case-day escalated), *first reply pace* (cases given a first reply per case-day waiting
+for it), *worked with opspile* (leading: the share of answered cases anyone from Adobe worked with
+opspile at any time, `engagedAt`; its first version counted the first reply alone) and *time worked
+with opspile* (leading: the share of the case-days after the first reply that came after it was
+first worked with opspile). *De-escalation pace* v2 counts from a case's first time high or
+critical, as the view does (`impact_calmed_any` over `impact_escalated_any_days`); v1, from the
+first reply, keeps its facts, so the plans that copied it read what they did. A pace is a count over
+the case-days at risk, every case followed for up to 30 days resolved or not: a Poisson rate, its
 log's variance one over its events, and its change between two arms the ratio of their paces (the
-exponential model's hazard ratio; the view's own comparison, the log-rank estimate, assumes less).
-They are final 30 days past the window's end (`horizon`), and nothing after that counts
-(`armImpact`'s `close`), as though it were then: a case is followed until then at most, one first
-answered after it is not answered, and a week's share counts the cases whose week after the reply
-ended by then. A first reply can come late, so without that cut a fact would still change after
-the date the scorecard calls final; with it, a case cut short counts the days it was followed,
-which a pace takes as they are. A failure to read them leaves them out, as the outcomes are.
-*Customers reached* is a person's, which no arm is, and is not one of them.
+exponential model's hazard ratio; the view's own comparison, Cox's estimate, assumes less). They are
+final 30 days past the window's end (`horizon`), and nothing after that counts (`armImpact`'s
+`close`), as though it were then: a case is followed until then at most, one first answered after it
+is not answered, and a week's share counts the cases whose week after the reply ended by then. A
+first reply can come late, so without that cut a fact would still change after the date the
+scorecard calls final; with it, a case cut short counts the days it was followed, which a pace takes
+as they are. A failure to read them leaves them out, as the outcomes are. *Customers reached* is a
+person's, which no arm is, and is not one of them.
 
 What is kept for it (migration 0172), every table append-only and idempotent (INSERT OR IGNORE on
 its key, nothing read before it is written), so a redelivered job, a retry or two tabs write a row

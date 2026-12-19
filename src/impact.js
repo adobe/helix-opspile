@@ -18,28 +18,33 @@
  *
  * - `faster`: is a case resolved sooner after Adobe's first reply?
  * - `likely`: is it resolved within a week of that reply more often?
- * - `deescalate`: does a case that was high or critical then calm down (its urgency falls, or it
- *   is resolved) sooner?
+ * - `deescalate`: does a case that was high or critical calm down (its urgency falls, or it is
+ *   resolved) sooner?
  * - `response`: does a person answer a customer who waits sooner on a day they use opspile?
  * - `reach`: does a person reach more customers on a day they use opspile?
  *
  * Using opspile is a day with a sign-in (src/usage.js: a page loaded, something done there, a
  * tool called from an MCP client), as the person's UTC day. A case (an inbox entry of a customer's
  * channel whose root is in the period, from its customer's first message) is worked with opspile
- * when the first person from Adobe to reply used opspile that day, or the reply was the agent's
- * own post: what decides the group is known by the time the case is followed from, so a case
- * that lasts longer has no more chances to get into a group (no time is counted twice). Its
- * resolution is the first resolved judgement after the reply (src/judgements.js: Clef's
+ * from the first time anyone from Adobe worked it with opspile (`engagedAt`), whenever that came:
+ * a post of someone who used opspile that day, a post as the app or sent from it, the agent's own
+ * post, a message to its agent, a decision on its agent's draft. Its time before then counts as
+ * without opspile, its time after as with it (`stretch`: a case is two rows, src/survival.js), so
+ * every engagement counts and a case that lasts longer, and so has more chances to be worked with
+ * opspile, gets no credit for the hours before it was. The same for a tool: a case's time from
+ * its agent's first use of it on, against its time before, from its agent's first use of any.
+ * Its resolution is the first resolved judgement after the reply (src/judgements.js: Clef's
  * resolved_p ≥ 0.5, a staff ✅ on a member's root, the agent's resolve_thread); its urgency at a
  * time the latest judgement then (the agent's over Clef's where it is later).
  *
  * The answers compare like with like only as far as what was used is all that differs: the
  * people, customers and cases that come to opspile may differ in other ways. The experiments'
  * arms were assigned at random, so a difference between them is what the experiment did; the
- * tools are not, so theirs says only that the cases a tool was used on early moved differently.
+ * tools are not, so theirs says only that the cases moved differently once a tool was used.
  * A time to an event is compared by the pace of its groups (src/survival.js `hazardRatio`), every
- * case counted for as long as it was followed, resolved or not; a share and a count per day by the
- * ratio of their means, each customer (or person) a cluster (src/experimentmetrics.js `clustered`).
+ * case counted for as long as it was followed, resolved or not; the week's share from each group's
+ * Kaplan–Meier curve, its interval from the customers resampled (`weekShareOf`); a count per day
+ * by the ratio of means, each person a cluster (src/experimentmetrics.js `clustered`).
  * A comparison with too few cases, events or clusters has no answer (null), never "no change".
  */
 
@@ -62,8 +67,6 @@ export const PERIODS = [28, 56, 91];
 export const DEFAULT_DAYS = 56;
 /** Clef's resolved_p from which a thread is resolved (src/resolve.js). */
 const RESOLVED_P = 0.5;
-/** A tool's landmark for `response`: what it did in the hour after the customer wrote. */
-const TOOL_RESPONSE_MS = HOUR_MS;
 /** The fewest cases on either side of a tool before it is compared. */
 export const MIN_EXPOSED = 10;
 /**
@@ -91,7 +94,7 @@ export const QUESTIONS = [
   {
     id: 'deescalate',
     title: 'Does using opspile lead to faster de-escalation?',
-    measure: 'Pace from a high or critical first reply to lower urgency or resolved',
+    measure: 'Pace from first being high or critical to lower urgency or resolved',
     kind: 'pace',
   },
   {
@@ -197,7 +200,9 @@ async function readEvents(env, cases, now) {
   const memberKeys = cases.flatMap((c) => c.members.map((m) => m.thread));
   const entries = cases.map((c) => c.entry);
   const until = iso(now);
-  const [messages, appPosts, agentPosts, judged, tools, pins] = await Promise.all([
+  const [
+    messages, appPosts, agentPosts, judged, tools, pins, sidebar, decisions, posted,
+  ] = await Promise.all([
     byChunk(env, `SELECT thread, at, staff, person FROM messages
       WHERE thread IN (SELECT value FROM json_each(?)) AND counted = 1 AND deleted = 0
         AND at <= ?`, memberKeys, [until]),
@@ -217,11 +222,20 @@ async function readEvents(env, cases, now) {
       WHERE thread IN (SELECT value FROM json_each(?)) AND at <= ?`, entries, [until]),
     byChunk(env, `SELECT name, experiment, arm FROM agent_arms
       WHERE name IN (SELECT value FROM json_each(?))`, entries),
+    // How Adobe's people worked the case in opspile, whenever: a message to its agent, a
+    // decision on its agent's draft, a post sent from opspile.
+    byChunk(env, `SELECT thread, person, at FROM sidebar_messages
+      WHERE thread IN (SELECT value FROM json_each(?)) AND role = 'person' AND at <= ?`, entries, [until]),
+    byChunk(env, `SELECT thread, person, at FROM draft_events
+      WHERE thread IN (SELECT value FROM json_each(?)) AND by_agent = 0
+        AND action IN ('sent', 'discarded') AND at <= ?`, entries, [until]),
+    byChunk(env, `SELECT thread, person, at FROM person_posts
+      WHERE thread IN (SELECT value FROM json_each(?)) AND at <= ?`, [...memberKeys, ...entries], [until]),
   ]);
   const checkers = await staffKeys(env, [...new Set(judged.filter((j) => j.source === 'check')
     .map((j) => j.who))]);
   return {
-    messages, appPosts, agentPosts, judged, tools, pins, checkers,
+    messages, appPosts, agentPosts, judged, tools, pins, checkers, sidebar, decisions, posted,
   };
 }
 
@@ -269,7 +283,8 @@ const level = (v) => Math.max(0, Math.min(3, Math.round(v)));
  * The cases with what happened in them: `start` (the customer's first message), `replies` (ours,
  * by person, or null for the agent), `first` (the first after the start), `resolutions` (the
  * times it was judged resolved, sorted), `urgency(t)`, `calmed(t, from)`, `tools` (first use by
- * tool), `pins`, and the waits answered (`answers`: `{ person, at, waited }` in ms).
+ * tool) and `agentFrom` (the first of them), `pins`, the waits answered (`answers`: `{ person,
+ * at, waited }` in ms), and `engagements`: every time someone from Adobe worked it, sorted.
  */
 export function followCases(cases, ev) {
   const memberOf = new Map();
@@ -288,6 +303,7 @@ export function followCases(cases, ev) {
   const judged = of(ev.judged);
   const tools = of(ev.tools);
   const pins = of(ev.pins, 'name');
+  const inOpspile = of([...(ev.sidebar || []), ...(ev.decisions || []), ...(ev.posted || [])]);
   const out = [];
   for (const c of cases) {
     const msgs = (messages.get(c.entry) || []).map((m) => ({ ...m, t: Date.parse(m.at) }));
@@ -350,6 +366,16 @@ export function followCases(cases, ev) {
           waiting = null;
         }
       }
+      // Every time someone from Adobe worked it: their posts (with opspile if they used it that
+      // day, `person`), and what was done in opspile itself (`opspile`): a post as the app or sent
+      // from it, the agent's own post, a message to the agent, a decision on its draft.
+      const engagements = [
+        ...replies.map((r) => (r.person === null
+          ? { t: r.t, opspile: true } : { t: r.t, person: r.person })),
+        ...(appPosts.get(c.entry) || []).map((p) => ({ t: Date.parse(p.at), opspile: true })),
+        ...(inOpspile.get(c.entry) || []).map((p) => ({ t: Date.parse(p.at), opspile: true })),
+      ].sort((a, b) => a.t - b.t);
+      const used = new Map((tools.get(c.entry) || []).map((u) => [u.tool, Date.parse(u.at)]));
       out.push({
         ...c,
         start,
@@ -358,7 +384,11 @@ export function followCases(cases, ev) {
         urgency,
         calmed,
         answers,
-        tools: new Map((tools.get(c.entry) || []).map((u) => [u.tool, Date.parse(u.at)])),
+        engagements,
+        tools: used,
+        // When its agent first used any tool: from then on it is a case with an agent at work.
+        agentFrom: used.size ? Math.min(...used.values()) : null,
+        urgencyTimes: urgencies.map((j) => j.t),
         pins: new Map((pins.get(c.entry) || []).map((p) => [p.experiment, p.arm])),
       });
     }
@@ -409,18 +439,147 @@ export function caseSubjects(cases, groupOf, now, clusterOf = (c) => c.org || c.
   return { faster, deescalate, likely };
 }
 
+// ---- counting all of it: a case's time in each group ------------------------------------------
+
+/**
+ * When case `c` was first worked with opspile, or null: the first of its `engagements` that was in
+ * opspile itself, or a post of someone who used opspile that day (`used(person, t)`). Whenever it
+ * came: before Adobe's first reply, with it or long after.
+ */
+export function engagedAt(c, used) {
+  const hit = c.engagements.find((g) => g.opspile || used(g.person, g.t));
+  return hit ? hit.t : null;
+}
+
+/** The first time from its start that case `c` was high or critical, and how high, or null. */
+function escalation(c) {
+  for (const t of [c.start, ...c.urgencyTimes.filter((x) => x > c.start)]) {
+    const u = c.urgency(t);
+    if (u !== null && u >= ESCALATED) {
+      return { t, u };
+    }
+  }
+  return null;
+}
+
+/**
+ * Case `c`'s time from `origin` to `end` (null: not yet) as rows of src/survival.js, hours from
+ * the origin: from `enter` on (the origin, or later), until `end`, `now`, `close` or FOLLOW_DAYS
+ * after the origin, whichever comes first; in group 0 until `from` (when it joined group 1: at
+ * or before the time it is counted from, group 1 all along; null, never) and in group 1 after.
+ * Every hour counts in the group the case was in then, so a case that lasts longer has no more
+ * chances to be in group 1 than its hours give it.
+ */
+export function stretch(c, {
+  origin, enter = origin, end, from, now, close = Infinity, cluster,
+}) {
+  const stop = Math.min(now, close, origin + FOLLOW_DAYS * DAY_MS);
+  const e = end !== null && end <= stop;
+  const exit = e ? end : stop;
+  const a = Math.max(enter, origin);
+  if (exit < a || (exit === a && !e)) {
+    return [];
+  }
+  const h = (t) => hours(t - origin);
+  const row = (lo, hi, x, ev) => ({
+    id: c.entry, c: cluster, a: h(lo), t: Math.max(h(hi), h(lo) + 1 / 60), e: ev, x,
+  });
+  if (from === null || from >= exit) {
+    return [row(a, exit, 0, e)];
+  }
+  if (from <= a) {
+    return [row(a, exit, 1, e)];
+  }
+  return [row(a, from, 0, false), row(from, exit, 1, e)];
+}
+
+/**
+ * The rows of the case questions: `faster` (from Adobe's first reply to the case's resolution,
+ * of the cases not resolved before it) and `deescalate` (from the first time the case was high or
+ * critical to its calming down below that, or its resolution). `fromOf(c)` is when the case
+ * joined group 1 (null: never; undefined: the case is left out), `enterOf(c)` from when it is
+ * counted (null: left out), `clusterOf(c)` its cluster.
+ */
+export function caseRows(cases, fromOf, now, {
+  clusterOf = (c) => c.org || c.entry, enterOf = () => -Infinity, close = Infinity,
+} = {}) {
+  const faster = [];
+  const deescalate = [];
+  for (const c of cases) {
+    const from = fromOf(c);
+    const enter = enterOf(c);
+    if (from !== undefined && enter !== null) {
+      const cluster = clusterOf(c);
+      const t0 = c.first ? c.first.t : null;
+      if (t0 !== null && t0 <= Math.min(now, close)
+        && !c.resolutions.some((r) => r >= c.start && r < t0)) {
+        faster.push(...stretch(c, {
+          origin: t0, enter, end: firstFrom(c.resolutions, t0), from, now, close, cluster,
+        }));
+      }
+      const esc = escalation(c);
+      if (esc && esc.t <= Math.min(now, close)) {
+        const ends = [firstFrom(c.resolutions, esc.t), c.calmed(esc.t, esc.u)]
+          .filter((v) => v !== null);
+        deescalate.push(...stretch(c, {
+          origin: esc.t,
+          enter,
+          end: ends.length ? Math.min(...ends) : null,
+          from,
+          now,
+          close,
+          cluster,
+        }));
+      }
+    }
+  }
+  return { faster, deescalate };
+}
+
+/** The rows from each case's start to its first reply, as `caseRows` counts them. */
+export function replyRows(cases, fromOf, now, {
+  clusterOf = (c) => c.org || c.entry, enterOf = () => -Infinity, close = Infinity,
+} = {}) {
+  const out = [];
+  for (const c of cases) {
+    const from = fromOf(c);
+    const enter = enterOf(c);
+    if (from !== undefined && enter !== null && c.start <= Math.min(now, close)) {
+      out.push(...stretch(c, {
+        origin: c.start,
+        enter,
+        end: c.first ? c.first.t : null,
+        from,
+        now,
+        close,
+        cluster: clusterOf(c),
+      }));
+    }
+  }
+  return out;
+}
+
 // ---- comparing ------------------------------------------------------------------------------
 
-/** The time-to-event side of one group: n, events, median and the share by a day and a week. */
+/**
+ * The time-to-event side of one group: its cases (`n`, each counted where it spent time), events,
+ * case-days, median and the share by a day and a week, each from the time the cases spent in it
+ * (a case that joined it late counted only from then).
+ */
 function side(subjects) {
   if (!subjects.length) {
     return {
-      n: 0, events: 0, median: null, day: null, week: null,
+      n: 0, events: 0, days: 0, median: null, day: null, week: null,
     };
   }
   const k = kaplanMeier(subjects);
   return {
-    n: k.n, events: k.events, median: k.median, day: k.within(24), week: k.within(7 * 24),
+    n: k.n,
+    events: k.events,
+    days: subjects.reduce((sum, r) => sum + (r.t - (r.a || 0)), 0) / 24,
+    median: k.median,
+    day: k.within(24),
+    week: k.within(7 * 24),
   };
 }
 
@@ -463,25 +622,73 @@ export function ratioOf(rows, { min = MIN_EXPOSED } = {}) {
   };
 }
 
+/** Bootstrap resamples of the week's share (`weekShareOf`): the questions', and the drivers'. */
+export const RESAMPLES = 200;
+export const DRIVER_RESAMPLES = 60;
+
+/**
+ * The share resolved within a week (`rows` as `caseRows`' `faster`), in each group as its time
+ * there has it (Kaplan–Meier of each group's rows, a case that joined late from then), and group
+ * 1's against group 0's: `{ groups, effect, verdict }`, its 95% interval from `resamples` of the
+ * customers (each with every row of its cases), the same on every run. Null effect where a group
+ * has fewer than MIN_EXPOSED cases or 5 resolved, or there are fewer than 5 customers.
+ */
+export function weekShareOf(rows, { resamples = RESAMPLES, min = MIN_EXPOSED } = {}) {
+  const week = 7 * 24;
+  const groups = {
+    with: side(rows.filter((r) => r.x)),
+    without: side(rows.filter((r) => !r.x)),
+  };
+  const clusters = [...groupBy(rows, (r) => r.c).values()];
+  const enough = groups.with.n >= min && groups.without.n >= min && groups.with.events >= 5
+    && groups.without.events >= 5 && clusters.length >= 5 && groups.without.week > 0
+    && groups.with.week > 0;
+  let effect = null;
+  if (enough) {
+    let seed = 7;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % (2 ** 32);
+      return seed / 2 ** 32;
+    };
+    const share = (rs, x) => kaplanMeier(rs.filter((r) => Boolean(r.x) === x)).within(week);
+    const logs = [];
+    for (let b = 0; b < resamples; b += 1) {
+      const rs = [];
+      clusters.forEach((_, i) => {
+        const picked = clusters[Math.floor(rnd() * clusters.length)];
+        // A resampled customer is a customer of its own: its cases apart from its other draws.
+        rs.push(...picked.map((r) => ({ ...r, c: i, id: `${r.id}|${i}` })));
+      });
+      const f1 = share(rs, true);
+      const f0 = share(rs, false);
+      if (f1 > 0 && f0 > 0) {
+        logs.push(Math.log(f1 / f0));
+      }
+    }
+    if (logs.length >= resamples * 0.9) {
+      logs.sort((p, q) => p - q);
+      const q = (v) => logs[Math.min(logs.length - 1, Math.floor(v * logs.length))];
+      effect = {
+        change: groups.with.week / groups.without.week - 1,
+        lo: Math.exp(q(0.025)) - 1,
+        hi: Math.exp(q(0.975)) - 1,
+      };
+    }
+  }
+  return {
+    groups,
+    effect,
+    verdict: effect ? verdictOf(effect, 'higher') : 'none',
+    clusters: clusters.length,
+  };
+}
+
 /** Only the effect and verdict of a comparison, and how many it rests on: for the drivers. */
 const brief = (cmp) => (cmp ? {
   effect: cmp.effect,
   verdict: cmp.verdict,
   n: [cmp.groups.without.n, cmp.groups.with.n],
 } : null);
-
-/** Each case's time to its first reply (person or agent) from `from(c)`, for `response`. */
-function replySubjects(cases, groupOf, from, now, clusterOf = (c) => c.org || c.entry) {
-  const out = [];
-  for (const c of cases) {
-    const t0 = from(c);
-    const x = t0 !== null && t0 <= now ? groupOf(c, t0) : null;
-    if (x !== null && !(c.first && c.first.t <= t0)) {
-      out.push({ ...followed(t0, c.first ? c.first.t : null, now), x, c: clusterOf(c) });
-    }
-  }
-  return out;
-}
 
 // ---- the report -----------------------------------------------------------------------------
 
@@ -507,8 +714,10 @@ const daysOf = (h) => h / 24;
 
 /**
  * What became of experiment `x`'s arm `arm` among `cases` (followed, `followCases`), as the facts
- * of src/experimentmetrics.js count it (`impact_*`): the cases answered and the share of those
- * worked with opspile (`worked(c)`); resolution, a week's share and de-escalation from Adobe's
+ * of src/experimentmetrics.js count it (`impact_*`): the cases answered, those whose first reply
+ * was worked with opspile (`worked(c)`, as the first metric of it had it) and those worked with it
+ * at any time by then (`engagedOf(c)`, `engaged`), with the case-days after the first reply that
+ * were (`engaged_days`); resolution, a week's share and de-escalation from Adobe's
  * first reply, each with the case-days followed; and the first reply from the customer's first
  * message. A pace is its events over its case-days at risk (a Poisson rate: every case counted for
  * as long as it was followed, resolved or not), so its ratio between two arms is their pace's.
@@ -519,26 +728,40 @@ const daysOf = (h) => h / 24;
  * the facts are final at `close` (the metrics' `horizon`), however late a reply comes: a case
  * stopped short is counted for the days it was followed, which a pace takes as they are.
  */
-export function armImpact(cases, inArm, worked, now, close = Infinity) {
+export function armImpact(cases, inArm, worked, now, close = Infinity, engagedOf = () => null) {
   const at = Math.min(now, close);
-  const groupOf = (c) => (inArm(c) ? 1 : null);
-  const s = caseSubjects(cases, groupOf, at);
-  const replies = replySubjects(cases, groupOf, (c) => c.start, at);
-  const answered = cases.filter((c) => inArm(c) && c.first && c.first.t <= at);
-  const sum = (rows) => rows.reduce((a, r) => a + daysOf(r.t), 0);
+  const mine = cases.filter(inArm);
+  // Its time from Adobe's first reply and from its first escalation, with opspile and without
+  // (`engagedOf`, whenever it came), and from its start to the first reply.
+  const time = caseRows(mine, engagedOf, at);
+  const replies = replyRows(mine, () => null, at);
+  const s = caseSubjects(mine, () => 1, at);
+  const answered = mine.filter((c) => c.first && c.first.t <= at);
+  const sum = (rows) => rows.reduce((a, r) => a + daysOf(r.t - (r.a || 0)), 0);
   const events = (rows) => rows.filter((r) => r.e).length;
+  const distinct = (rows) => new Set(rows.map((r) => r.id)).size;
   return {
     answered: answered.length,
     worked: answered.filter((c) => worked(c)).length,
-    followed: s.faster.length,
-    resolved: events(s.faster),
-    followed_days: sum(s.faster),
+    engaged: answered.filter((c) => {
+      const t = engagedOf(c);
+      return t !== null && t <= at;
+    }).length,
+    engaged_days: sum(time.faster.filter((r) => r.x)),
+    followed: distinct(time.faster),
+    resolved: events(time.faster),
+    followed_days: sum(time.faster),
     week_cases: s.likely.length,
     resolved_week: s.likely.filter((r) => r.y).length,
+    // As the first version of the metric had them, from Adobe's first reply (`deescalation_pace`
+    // v1 names these), and from the first time the case was high or critical (v2).
     escalated: s.deescalate.length,
     calmed: events(s.deescalate),
     escalated_days: sum(s.deescalate),
-    waiting: replies.length,
+    escalated_any: distinct(time.deescalate),
+    calmed_any: events(time.deescalate),
+    escalated_any_days: sum(time.deescalate),
+    waiting: distinct(replies),
     replied: events(replies),
     waiting_days: sum(replies),
   };
@@ -580,6 +803,7 @@ export async function experimentImpact(
   const cases = followCases(raw, await readEvents(env, raw, now));
   const used = (person, t) => signins.days.has(`${person}|${dayOf(t)}`);
   const worked = (c) => c.first.person === null || used(c.first.person, c.first.t);
+  const engagedOf = (c) => engagedAt(c, used);
   const out = {};
   for (const { x, lo, hi } of spans) {
     const inside = cases.filter((c) => c.start >= lo && c.start < hi);
@@ -587,7 +811,7 @@ export async function experimentImpact(
     for (const a of x.arms) {
       // Final FOLLOW_DAYS after the window's end, as its metrics' horizon says.
       const close = Date.parse(x.until) + FOLLOW_DAYS * DAY_MS;
-      const counted = armImpact(inside, (c) => armOf(x, c) === a.id, worked, now, close);
+      const counted = armImpact(inside, (c) => armOf(x, c) === a.id, worked, now, close, engagedOf);
       if (counted.answered || counted.waiting) {
         arms[a.id] = counted;
       }
@@ -621,9 +845,10 @@ export async function impactReport(env, url, { now = Date.now() } = {}) {
   const ev = await readEvents(env, raw, now);
   const cases = followCases(raw, ev).filter((c) => c.start >= since && c.start < until);
   const used = (person, t) => signins.days.has(`${person}|${dayOf(t)}`);
-  // Worked with opspile: its first reply's person used it that day, or the agent posted it.
-  const worked = (c) => (c.first.person === null || used(c.first.person, c.first.t) ? 1 : 0);
-  const subjects = caseSubjects(cases, worked, now);
+  // Worked with opspile from its first engagement on, whenever that came: until then the case's
+  // time counts as without it, from then on as with it.
+  const engaged = new Map(cases.map((c) => [c.entry, engagedAt(c, used)]));
+  const timed = caseRows(cases, (c) => engaged.get(c.entry), now);
 
   // `response`: the waits answered in the period, by whether the person who answered used
   // opspile that day, of the people who had days of both.
@@ -651,9 +876,9 @@ export async function impactReport(env, url, { now = Date.now() } = {}) {
   });
   const reach = ratioOf(both(reachDays));
   const answer = {
-    faster: paceOf(subjects.faster),
-    likely: ratioOf(subjects.likely),
-    deescalate: paceOf(subjects.deescalate),
+    faster: paceOf(timed.faster),
+    likely: weekShareOf(timed.faster),
+    deescalate: paceOf(timed.deescalate),
     response,
     reach,
   };
@@ -666,16 +891,16 @@ export async function impactReport(env, url, { now = Date.now() } = {}) {
     const base = x.default;
     const other = x.arms.find((a) => a.id !== base);
     if (other) {
-      const cluster = (c) => (x.unit === 'channel' ? c.channel : c.org || c.entry);
-      const groupOf = (c) => {
+      const clusterOf = (c) => (x.unit === 'channel' ? c.channel : c.org || c.entry);
+      // An arm is a case's all along; a case in neither arm is left out.
+      const fromOf = (c) => {
         const arm = armOf(x, c);
         if (arm === other.id) {
-          return 1;
+          return -Infinity;
         }
-        return arm === base ? 0 : null;
+        return arm === base ? null : undefined;
       };
-      const s = caseSubjects(inside, groupOf, now, cluster);
-      const firstReply = replySubjects(inside, groupOf, (c) => c.start, now, cluster);
+      const r = caseRows(inside, fromOf, now, { clusterOf });
       drivers.experiments.push({
         id: x.id,
         title: x.title || x.id,
@@ -684,46 +909,35 @@ export async function impactReport(env, url, { now = Date.now() } = {}) {
         until: iso(hi),
         arm: { id: other.id, label: other.label },
         baseline: { id: base, label: x.arms.find((a) => a.id === base)?.label || base },
-        cases: inside.filter((c) => groupOf(c) !== null).length,
+        cases: inside.filter((c) => fromOf(c) !== undefined).length,
         effects: {
-          faster: brief(paceOf(s.faster)),
-          likely: brief(ratioOf(s.likely)),
-          deescalate: brief(paceOf(s.deescalate)),
-          response: brief(paceOf(firstReply)),
+          faster: brief(paceOf(r.faster)),
+          likely: brief(weekShareOf(r.faster, { resamples: DRIVER_RESAMPLES })),
+          deescalate: brief(paceOf(r.deescalate)),
+          response: brief(paceOf(replyRows(inside, fromOf, now, { clusterOf }))),
           reach: null,
         },
       });
     }
   }
-  // The tools: cases whose agent used one before the first reply (or in the hour after the
-  // customer wrote, for `response`), against cases whose agent worked then with other tools.
-  const active = (c, t) => [...c.tools.values()].some((u) => u <= t);
+  // The tools: a case's time from its agent's first use of the tool on, whenever that came,
+  // against its time before it, of the cases whose agent was at work (from its first use of any).
   const names = [...new Set(cases.flatMap((c) => [...c.tools.keys()]))].sort();
+  const enterOf = (c) => c.agentFrom;
   for (const tool of names) {
-    const before = (c, t) => (c.tools.get(tool) ?? Infinity) <= t;
-    const groupOf = (c) => {
-      if (!active(c, c.first.t)) {
-        return null;
-      }
-      return before(c, c.first.t) ? 1 : 0;
-    };
-    const s = caseSubjects(cases, groupOf, now);
-    const exposed = s.faster.filter((r) => r.x).length;
-    if (exposed >= MIN_EXPOSED && s.faster.length - exposed >= MIN_EXPOSED) {
-      const early = replySubjects(cases, (c, t0) => {
-        if (!active(c, t0)) {
-          return null;
-        }
-        return before(c, t0) ? 1 : 0;
-      }, (c) => c.start + TOOL_RESPONSE_MS, now);
+    const fromOf = (c) => c.tools.get(tool) ?? null;
+    const r = caseRows(cases, fromOf, now, { enterOf });
+    const exposed = new Set(r.faster.filter((x) => x.x).map((x) => x.id)).size;
+    const unexposed = new Set(r.faster.filter((x) => !x.x).map((x) => x.id)).size;
+    if (exposed >= MIN_EXPOSED && unexposed >= MIN_EXPOSED) {
       drivers.tools.push({
         tool,
         cases: exposed,
         effects: {
-          faster: brief(paceOf(s.faster)),
-          likely: brief(ratioOf(s.likely)),
-          deescalate: brief(paceOf(s.deescalate)),
-          response: brief(paceOf(early)),
+          faster: brief(paceOf(r.faster)),
+          likely: brief(weekShareOf(r.faster, { resamples: DRIVER_RESAMPLES })),
+          deescalate: brief(paceOf(r.deescalate)),
+          response: brief(paceOf(replyRows(cases, fromOf, now, { enterOf }))),
           reach: null,
         },
       });
@@ -742,7 +956,7 @@ export async function impactReport(env, url, { now = Date.now() } = {}) {
     usage: {
       cases: cases.length,
       answered: cases.filter((c) => c.first).length,
-      worked: cases.filter((c) => c.first && worked(c)).length,
+      worked: cases.filter((c) => c.first && engaged.get(c.entry) !== null).length,
       people: new Set([...signins.days].filter((k) => k.split('|')[1] >= from)
         .map((k) => k.split('|')[0])).size,
       posts: reachRows.length,

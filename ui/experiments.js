@@ -1169,7 +1169,7 @@ const ANSWER = {
 /** A side of a question: its figures with opspile or without it. */
 function sideText(q, g) {
   if (!g || !g.n) return '<span class="sub">none</span>';
-  if (q.kind === 'share') return `${share(g.mean)} <span class="sub">of ${num(g.n)} cases</span>`;
+  if (q.kind === 'share') return `${share(g.week)} <span class="sub">${num(g.n)} cases, ${num(g.events)} resolved</span>`;
   if (q.kind === 'count') return `${g.mean === null ? '–' : g.mean.toFixed(2)} <span class="sub">customers a day, ${num(g.n)} days</span>`;
   if (q.id === 'response') return `${duration(g.median)} <span class="sub">median wait, ${num(g.n)} answers</span>`;
   return `${g.median === null ? `${share(g.week)} in a week` : duration(g.median)} <span class="sub">${g.median === null ? 'median not reached' : 'median'}, ${num(g.n)} cases, ${num(g.events)} ${q.id === 'deescalate' ? 'calmed' : 'resolved'}</span>`;
@@ -1207,26 +1207,26 @@ function impactView(d) {
   }[q.id])}</th>`).join('')}</tr></thead>`;
   const rows = (list, name) => list.map((r) => `<tr><td>${name(r)}</td>${qs.map((q) => driverCell(q, r.effects[q.id])).join('')}</tr>`).join('');
   const experiments = rows(d.drivers.experiments, (x) => `<a href="${esc(hrefOf({ id: x.id }))}" data-go="${esc(x.id)}">${esc(x.title)}</a><div class="sub">${esc(x.arm.label)} against ${esc(x.baseline.label)}, ${num(x.cases)} cases, ${esc(md(x.from))} to ${esc(md(lastDay(x.until)))}</div>`);
-  const tools = rows(d.drivers.tools, (t) => `<code>${esc(t.tool)}</code><div class="sub">before the first reply in ${num(t.cases)} cases</div>`);
+  const tools = rows(d.drivers.tools, (t) => `<code>${esc(t.tool)}</code><div class="sub">used in ${num(t.cases)} cases</div>`);
   const periods = (d.periods || []).map((n) => `<button type="button" data-days="${n}" aria-pressed="${Number(d.days) === n}">${Math.round(n / 7)} weeks</button>`).join('');
   const inferred = d.signinsSince && d.from < d.signinsSince;
   return `<div class="card"><h2 class="split"><span>How opspile gets cases moving <span class="sub">the cases whose first message came ${esc(md(d.from))} to ${esc(md(d.to))}</span></span><div class="seg" role="group" aria-label="Period">${periods}</div></h2>
     <div class="kpis">
       <div class="kpi"><div class="k">Cases</div><div class="v">${num(u.cases)}</div><p class="s">${num(u.answered)} answered by Adobe</p></div>
-      <div class="kpi"><div class="k">Worked with opspile</div><div class="v">${share(u.answered ? u.worked / u.answered : null)}</div><p class="s">${num(u.worked)} whose first reply's person used it that day</p></div>
+      <div class="kpi"><div class="k">Worked with opspile</div><div class="v">${share(u.answered ? u.worked / u.answered : null)}</div><p class="s">${num(u.worked)} of the answered, at any time</p></div>
       <div class="kpi"><div class="k">People using opspile</div><div class="v">${num(u.people)}</div><p class="s">signed in on a day of the period</p></div>
       <div class="kpi"><div class="k">Posts sent from opspile</div><div class="v">${num(u.postsFromOpspile)}</div><p class="s">of ${num(u.posts)} Adobe posts in customers' channels</p></div>
     </div>
-    <p class="hint">Using opspile is a day (UTC) its person signed in: loaded a page, did something there, or called a tool from an MCP client. A case is worked with opspile when the first person from Adobe to reply used it that day, or the agent posted the reply; it is followed from that reply, for up to 30 days. ${inferred ? `Sign-ins are recorded from ${esc(md(d.signinsSince))}: the days before are inferred from what people did in the inbox, and miss some.` : ''} The people, customers and cases that come to opspile may differ in other ways: these compare, they do not prove.</p></div>
+    <p class="hint">Using opspile is a day (UTC) its person signed in: loaded a page, did something there, or called a tool from an MCP client. A case is worked with opspile from the first time anyone from Adobe did, whenever that came: a post on a day they used it, a post sent from it or by the agent, a message to its agent, a decision on its draft. Its time before that counts as without opspile, its time after as with it, so every engagement counts and a case that stays open longer gets no credit for the hours before it was worked. Cases are followed from Adobe's first reply (de-escalation from when they were first high or critical), for up to 30 days. ${inferred ? `Sign-ins are recorded from ${esc(md(d.signinsSince))}: the days before are inferred from what people did in the inbox, and miss some.` : ''} The people, customers and cases that come to opspile may differ in other ways: these compare, they do not prove.</p></div>
     ${qs.map(questionCard).join('')}
     <div class="card"><h2>What moves it <span class="sub">each experiment's arm against its baseline, and each agent tool</span></h2>
     <div class="scroll"><table class="score">${head}<tbody>
       <tr class="stratum"><th colspan="${qs.length + 1}">Experiments <span class="sub">assigned at random: what the arm did</span></th></tr>
       ${experiments || `<tr><td colspan="${qs.length + 1}" class="sub">None ran in the period.</td></tr>`}
-      <tr class="stratum"><th colspan="${qs.length + 1}">Agent tools <span class="sub">used before Adobe's first reply, against cases whose agent used others: an association, not a cause</span></th></tr>
+      <tr class="stratum"><th colspan="${qs.length + 1}">Agent tools <span class="sub">a case's time once its agent used the tool, against its time before (with its agent at work): an association, not a cause</span></th></tr>
       ${tools || `<tr><td colspan="${qs.length + 1}" class="sub">No tool was used on enough cases.</td></tr>`}
     </tbody></table></div>
-    <p class="hint">Resolution and de-escalation are paces, as above; a week's share and the customers reached are changes. For the experiments and the tools, response is the pace of the case's first reply (for a tool, from an hour after the customer wrote); customers reached is a person's, which arms and tools are not. An interval that leaves out no change is coloured. Hover a cell for how many cases it compares.</p></div>`;
+    <p class="hint">Resolution and de-escalation are paces, as above; a week's share (from each group's curve, its interval from the customers resampled) and the customers reached are changes. For the experiments and the tools, response is the pace of the case's first reply; customers reached is a person's, which arms and tools are not. An interval that leaves out no change is coloured. Hover a cell for how many cases it compares.</p></div>`;
 }
 
 // ---- the forms --------------------------------------------------------------------------------
