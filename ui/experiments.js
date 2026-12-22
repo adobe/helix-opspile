@@ -439,6 +439,9 @@ const byId = (id) => state.data?.experiments.find((x) => x.id === id) || null;
 const titleOf = (id) => byId(id)?.title || id;
 const armLabel = (x, id) => x.arms.find((a) => a.id === id)?.label || id;
 const otherArm = (x) => x.arms.find((a) => a.id !== x.baseline)?.id;
+/** The scorecards of an experiment, one for each arm against the baseline: `{ arm, scorecard }`. */
+const cardsOf = (x) => [{ arm: otherArm(x), scorecard: x.scorecard || [] }, ...(x.others || [])];
+const primaryIn = (scorecard) => scorecard.find((m) => m.role === 'primary');
 
 // ---- the bar: COGS' views and what is picked ----------------------------------------------
 
@@ -584,7 +587,7 @@ function registration(x) {
   const p = x.plan;
   if (!p) return badge('Not registered', 'warn');
   const out = [p.late ? badge('Registered late', 'warn') : badge('Pre-registered', 'good')];
-  if (x.candidateFallback) out.push(badge(x.candidateFallback === 'all' ? 'Fallback only' : 'Some fallback', 'warn'));
+  if (x.fallbacks) out.push(badge(x.fallbacks.some((f) => f.how === 'all') ? 'Fallback only' : 'Some fallback', 'warn'));
   if (p.amendments.length) out.push(badge(`${p.amendments.length} amendment${p.amendments.length > 1 ? 's' : ''}`));
   // An extension the plan registered and the code does not have yet is not a deviation of its own.
   const differs = p.deviations.filter((v) => !(x.extension && v.field === 'until'));
@@ -604,28 +607,36 @@ function dayOfWindow(x, now) {
   return `day ${n} of ${days}`;
 }
 
-/** An experiment's row in a list of scorecards: its primary metric, and its guardrails' chips. */
-function scoreRow(x, reach, now) {
-  const primary = x.scorecard.find((m) => m.role === 'primary');
-  const guards = x.scorecard.filter((m) => m.role === 'guardrail');
+/**
+ * An experiment's rows in a list of scorecards, one for each arm against the baseline: its primary
+ * metric, and its guardrails' chips. Of several arms, each says which it is.
+ */
+function scoreRows(x, reach, now) {
   const when = x.status === 'running' ? dayOfWindow(x, now) : `${md(x.from)} – ${md(lastDay(x.until))}`;
   const [, many] = unitWords[x.unit] || unitWords.thread;
   const chip = (m) => `<span class="chip-g g-${m.guard}" title="${esc(`${m.label}: ${GUARD[m.guard]}, may get ${Math.round((m.margin || 0) * 100)}% worse; ${judgedBy(m)}`)}">${esc(m.label)} ${esc(GUARD[m.guard])}</span>`;
-  return `<tr class="pick" data-go="${esc(x.id)}">
-    <td><a href="${esc(hrefOf({ id: x.id }))}">${esc(x.title)}</a><div class="sub">${esc(when)}, by ${esc(many)}</div><div class="badges">${registration(x)}</div></td>
+  const cards = cardsOf(x);
+  return cards.map(({ arm, scorecard }, i) => {
+    const primary = primaryIn(scorecard);
+    const guards = scorecard.filter((m) => m.role === 'guardrail');
+    const which = cards.length > 1 ? `<div class="sub">${esc(armLabel(x, arm))}</div>` : '';
+    const name = i ? which : `<a href="${esc(hrefOf({ id: x.id }))}">${esc(x.title)}</a>${which}<div class="sub">${esc(when)}, by ${esc(many)}</div><div class="badges">${registration(x)}</div>`;
+    return `<tr class="pick" data-go="${esc(x.id)}">
+    <td>${name}</td>
     <td>${primary ? `${esc(primary.label)}<div class="sub">${esc(judgedBy(primary))}</div>` : '–'}</td>
     <td class="plot">${primary ? forest(primary.judged, toneOf(primary), reach) : ''}</td>
     <td class="n">${primary ? changeText(primary.judged) : '–'}<div class="sub">${primary ? esc(VERDICT[primary.verdict] || '') : ''}</div></td>
     <td>${guards.map(chip).join(' ') || '<span class="sub">none</span>'}</td></tr>`;
+  }).join('');
 }
 
 function runningCard(d) {
   const running = d.experiments.filter((x) => x.status === 'running');
   const coming = d.experiments.filter((x) => x.status === 'scheduled' || x.status === 'planned');
-  const reach = reachOf(running.map((x) => x.scorecard.find((m) => m.role === 'primary')?.judged));
-  const rows = running.map((x) => scoreRow(x, reach, d.now)).join('');
+  const reach = reachOf(running.flatMap(cardsOf).map((c) => primaryIn(c.scorecard)?.judged));
+  const rows = running.map((x) => scoreRows(x, reach, d.now)).join('');
   const next = coming.map((x) => `<li><a href="${esc(hrefOf({ id: x.id }))}">${esc(x.title)}</a> <span class="sub">${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}</span> ${statusBadge(x)} ${registration(x)}</li>`).join('');
-  return `<div class="card"><h2 class="split"><span>Running <span class="sub">the primary metric, the other arm against the baseline, 95%</span></span><span>${d.modelCandidates?.length ? '<button type="button" class="link" data-edit="models">Compare models</button> · ' : ''}<button type="button" class="link" data-edit="new">Register an experiment</button></span></h2>
+  return `<div class="card"><h2 class="split"><span>Running <span class="sub">the primary metric, each other arm against the baseline, 95%</span></span><span>${d.modelCandidates?.length ? '<button type="button" class="link" data-edit="models">Compare models</button> · ' : ''}<button type="button" class="link" data-edit="new">Register an experiment</button></span></h2>
     ${rows ? `<div class="scroll"><table class="score">
       <thead><tr><th>Experiment</th><th>Primary metric</th><th class="plot"><span class="axis"><span>−${Math.round(reach * 100)}%</span><span>0</span><span>+${Math.round(reach * 100)}%</span></span></th><th class="n">Change</th><th>Guardrails</th></tr></thead>
       <tbody>${rows}</tbody></table></div>` : '<p class="empty">None running.</p>'}
@@ -667,12 +678,16 @@ function endedCard(d) {
     .sort((a, b) => String(b.until).localeCompare(String(a.until)));
   if (!ended.length) return '';
   const rows = ended.map((x) => {
-    const primary = x.scorecard.find((m) => m.role === 'primary');
+    const primary = primaryIn(x.scorecard);
+    const changes = cardsOf(x).map((c) => {
+      const change = changeText(primaryIn(c.scorecard)?.judged);
+      return x.others ? `<div>${esc(armLabel(x, c.arm))}: ${change}</div>` : change;
+    }).join('');
     const outcome = x.plan?.plan?.outcome;
     return `<tr class="pick" data-go="${esc(x.id)}"><td><a href="${esc(hrefOf({ id: x.id }))}">${esc(x.title)}</a><div class="sub">${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}</div></td>
       <td>${outcome ? badge(OUTCOME[outcome], `o-${outcome}`) : statusBadge(x)}${outcome || x.status === 'off' ? '' : ` ${badge('No decision recorded', 'warn')}`}</td>
       <td>${primary ? `${esc(primary.label)}<div class="sub">${esc(judgedBy(primary))}</div>` : '–'}</td>
-      <td class="n">${primary ? changeText(primary.judged) : '–'}</td>
+      <td class="n">${primary ? changes : '–'}</td>
       <td class="wrap">${esc(x.plan?.plan?.conclusion || '')}</td></tr>`;
   }).join('');
   return `<div class="card"><h2>Ended</h2><div class="scroll"><table class="score">
@@ -752,11 +767,10 @@ function planCard(x) {
 }
 
 /** Every metric the plan names: each arm's value, the change, how it is judged, what it says. */
-function scorecardCard(x) {
-  const other = otherArm(x);
-  const reach = reachOf(x.scorecard.map((m) => m.judged));
+function scorecardCard(x, other, scorecard) {
+  const reach = reachOf(scorecard.map((m) => m.judged));
   const role = { primary: 'Primary', secondary: 'Secondary', guardrail: 'Guardrail' };
-  const rows = x.scorecard.map((m) => {
+  const rows = scorecard.map((m) => {
     if (m.missing) return `<tr><td>${esc(m.id)}</td><td colspan="6" class="sub">Not in the catalog</td></tr>`;
     const val = (id) => valueOf(m.arms.find((a) => a.id === id)?.value, m.format);
     const said = m.role === 'guardrail'
@@ -877,8 +891,8 @@ const findsText = (v, better) => (Number.isFinite(v) ? `${better === 'higher' ? 
  * experiment that has too short a one, **Extend** opens the plan with the end that reaches it and
  * its reason; an extension the plan has and the code does not yet says the line to change.
  */
-function powerCard(x) {
-  const rows = x.scorecard.filter((m) => m.power);
+function powerCard(x, other, scorecard) {
+  const rows = scorecard.filter((m) => m.power);
   if (!rows.length && !x.extension) return '';
   const days = (n) => `${num(n)} day${n === 1 ? '' : 's'}`;
   const length = Math.round((Date.parse(x.until) - Date.parse(x.from)) / DAY_MS);
@@ -899,12 +913,12 @@ function powerCard(x) {
   }).join('');
   const units = rows.some((m) => m.power.units)
     ? `<p class="hint warn">Split by ${esc(unitWords[x.unit][1])}: more days add less than these say, as the ${esc(unitWords[x.unit][1])}' own differences do not shrink. More ${esc(unitWords[x.unit][1])}, or a larger effect, help more.</p>` : '';
-  const primary = x.scorecard.find((m) => m.role === 'primary');
+  const primary = primaryIn(scorecard);
   const tooFar = primary?.power && !primary.power.enough && !primary.power.reachable
     ? '<p class="hint warn">No extension within four times the window (90 days at most) lets its primary metric find what the plan means to: aim for a larger effect, or judge by a metric that finds it (Metrics).</p>' : '';
   const pending = x.extension
     ? `<div class="pending"><b>Extension to ${esc(md(lastDay(x.extension)))} registered, waiting for the code.</b> The agents follow the window in <code>src/experiments.js</code>: set this experiment's <code>until: '${esc(x.extension.replace('.000Z', 'Z'))}'</code> there and deploy. Until then it ends ${esc(md(lastDay(x.until)))}.</div>` : '';
-  return `<div class="card"><h2>Power <span class="sub">${ended ? 'what its window let each metric find' : 'whether its window will let each metric find what the plan means to, by its end'}</span></h2>
+  return `<div class="card"><h2>Power <span class="sub">${x.others ? `${esc(armLabel(x, other))}: ` : ''}${ended ? 'what its window let each metric find' : 'whether its window will let each metric find what the plan means to, by its end'}</span></h2>
     ${pending}
     ${rows.length ? `<div class="scroll"><table class="score"><thead><tr><th>Metric</th><th class="n" title="The smallest change it finds by the window's end, at 80% power and 95% both sided, from its noise so far">Finds by the end</th><th class="n">Means to find</th><th class="n" title="The window it needs to find that, at the rate its data come">Needs</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` : ''}
     ${units}${tooFar}
@@ -919,9 +933,9 @@ function experimentView() {
   return `<p class="back"><a href="${esc(hrefOf())}">← Experiments</a></p>
     <div class="card"><h2 class="split"><span>${esc(x.title)} ${statusBadge(x)}</span><span class="sub">${esc(md(x.from))} – ${esc(md(lastDay(x.until)))} (UTC), split by ${esc(many)}${x.pinned ? ', pinned' : ''}</span></h2><p>${arms}</p></div>
     ${state.edit?.kind === 'plan' ? planForm(x) : planCard(x)}
-    ${x.candidateFallback ? `<p class="hint warn">${x.candidateFallback === 'all' ? 'Only the fallback ran in the candidate arm. These results do not compare the two models.' : 'Some candidate requests ran on the fallback. Check the models in the arm totals before interpreting the scorecard.'}</p>` : ''}
-    ${scorecardCard(x)}
-    ${powerCard(x)}
+    ${(x.fallbacks || []).map((f) => `<p class="hint warn">${f.how === 'all' ? `Only the fallback ran in the arm of ${esc(armLabel(x, f.arm))}. Its results do not compare the two models.` : `Some requests of ${esc(armLabel(x, f.arm))} ran on the fallback. Check the models in the arm totals before interpreting the scorecard.`}</p>`).join('')}
+    ${cardsOf(x).map((c) => scorecardCard(x, c.arm, c.scorecard)).join('')}
+    ${cardsOf(x).map((c) => powerCard(x, c.arm, c.scorecard)).join('')}
     ${seriesCard(x)}
     ${crossCard(x)}
     ${preCard(x)}
@@ -1249,14 +1263,16 @@ function comparisonDraft(d) {
 
 function modelFields(d, p) {
   const rates = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
-  return `<p>Split new thread agents equally between <b>${esc(d.control)}</b> and the candidate. Existing threads and knowledge bases stay on their current model. GPT candidates receive text and tools only.</p>
-    <div class="row"><label class="fld grow"><span>Candidate · Bedrock profile</span><input name="candidate" list="profiles" value="${esc(d.modelCandidates[0])}" required maxlength="100" autocomplete="off"></label>
+  const candidates = [['Candidate · Bedrock profile', d.modelCandidates[0]], ['Second candidate (optional)', '']];
+  const prices = candidates.map((_, i) => `<div class="row">${rates.map(([k, rate]) => `<label class="fld"><span>${i ? 'Second: ' : ''}${rate}</span><input type="number" name="${k}${i}" min="0" step="any"></label>`).join('')}</div>`).join('');
+  return `<p>Split new thread agents equally between <b>${esc(d.control)}</b> and each candidate. Existing threads and knowledge bases stay on their current model. GPT candidates receive text and tools only.</p>
+    <div class="row">${candidates.map(([label, value], i) => `<label class="fld grow"><span>${label}</span><input name="candidate${i}" list="profiles" value="${esc(value)}"${i ? '' : ' required'} maxlength="100" autocomplete="off"></label>`).join('')}
       <datalist id="profiles">${d.modelCandidates.map((id) => `<option value="${esc(id)}"></option>`).join('')}</datalist>
       <input type="hidden" name="control" value="${esc(d.control)}">
       <label class="fld"><span>From (UTC)</span><input type="date" name="from" value="${dateOf(p.from)}" required></label>
       <label class="fld"><span>Until (exclusive, UTC)</span><input type="date" name="until" value="${dateOf(p.until)}" required></label></div>
-    <details><summary>Unlisted profile?</summary><p class="hint">For a new Claude or GPT profile in the same geography, enter its ID above and flat prices in USD per million tokens. Listed profiles use catalog prices.</p>
-      <div class="row">${rates.map(([k, label]) => `<label class="fld"><span>${label}</span><input type="number" name="${k}" min="0" step="any"></label>`).join('')}</div></details>
+    <details><summary>Unlisted profile?</summary><p class="hint">For a new Claude or GPT profile in the same geography, enter its ID above and its flat prices in USD per million tokens. Listed profiles use catalog prices.</p>
+      ${prices}</details>
     <p class="hint">Scheduling locks the models and dates. Only one comparison can run at a time, for up to 28 days. All threads return to the deployed model at the end.</p>`;
 }
 
@@ -1331,12 +1347,15 @@ function planOf(form, x) {
     const until = f.get('until') ? `${f.get('until')}T00:00:00Z` : x.extension;
     if (until) plan.until = until;
   }
-  if (!x && f.get('candidate')) {
+  if (!x && f.get('candidate0')) {
     plan.from = `${f.get('from')}T00:00:00Z`;
     plan.until = `${f.get('until')}T00:00:00Z`;
     plan.modelTest = {
-      control: f.get('control'), candidate: f.get('candidate').trim(),
-      prices: Object.fromEntries(['input', 'output', 'cacheRead', 'cacheWrite'].map((k) => [k, f.get(k)])),
+      control: f.get('control'),
+      candidates: [0, 1].filter((i) => f.get(`candidate${i}`)?.trim()).map((i) => ({
+        model: f.get(`candidate${i}`).trim(),
+        prices: Object.fromEntries(['input', 'output', 'cacheRead', 'cacheWrite'].map((k) => [k, f.get(`${k}${i}`)])),
+      })),
     };
   } else if (!x || x.status === 'planned') {
     const arms = [0, 1, 2, 3].filter((i) => f.get(`arm${i}`)).map((i) => ({ id: f.get(`arm${i}`), label: f.get(`label${i}`) }));

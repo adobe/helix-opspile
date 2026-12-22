@@ -61,7 +61,25 @@ function astra(id, input, output, cacheRead, cacheWrite) {
   };
 }
 
+// Claude 5.6, not in the pinned pi-ai catalog either. pi-ai 1.11 describes each as its 5.5 but for
+// the id and name (limits, thinking levels, prices), and `agents` does not take that pi-ai yet:
+// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-6.html
+const NEWER = [
+  ['claude-opus-5-6', 'claude-opus-5-5', 'Claude Opus 5.6'],
+  ['claude-sonnet-5-6', 'claude-sonnet-5-5', 'Claude Sonnet 5.6'],
+];
+const CLAUDE = {
+  ...Object.fromEntries(NEWER.map(([id, like, name]) => [
+    id, { ...ANTHROPIC_MODELS[like], id, name },
+  ])),
+  ...ANTHROPIC_MODELS,
+};
+
 const bedrock = {
+  ...Object.fromEntries(['us', 'global'].flatMap((geo) => NEWER.map(([id, like, name]) => {
+    const profile = `${geo}.anthropic.${id}`;
+    return [profile, { ...AMAZON_BEDROCK_MODELS[`${geo}.anthropic.${like}`], id: profile, name }];
+  }))),
   ...AMAZON_BEDROCK_MODELS,
   'global.openai.gpt-6.3-astra': astra('global.openai.gpt-6.3-astra', 8, 40, 0.4, 10),
   'us.openai.gpt-6.3-astra': astra('us.openai.gpt-6.3-astra', 8.8, 44, 0.44, 11),
@@ -106,7 +124,7 @@ export function catalogEntry(bedrockId) {
   const id = String(bedrockId || '')
     .replace(/^(?:[a-z]{2,6}\.)?anthropic\./, '')
     .replace(/-v\d+(?::\d+)?$/, '');
-  return ANTHROPIC_MODELS[id] || null;
+  return CLAUDE[id] || null;
 }
 
 /**
@@ -309,7 +327,7 @@ export function offeredModels(env) {
   const profile = /^((?:[a-z]{2,6}\.)?anthropic\.)/.exec(String(env.AGENT_MODEL));
   const ids = new Set([env.AGENT_MODEL]);
   if (profile) {
-    for (const id of Object.keys(ANTHROPIC_MODELS).filter((k) => k.startsWith('claude-'))) {
+    for (const id of Object.keys(CLAUDE).filter((k) => k.startsWith('claude-'))) {
       ids.add(`${profile[1]}${id}`);
     }
   }

@@ -8,7 +8,8 @@
    Begin    currentArm: the first caller starts pinnedArm, sharing its promise. Its storage
             has no pin, mark or usage. Time is the call's now, taken before the reads.
    Read     currentRun: D1 at that time, on a matching deployment. The thread hash selects
-            one fixed arm per run, so the run id represents the pin. 0 is a durable no arm.
+            one fixed arm per run, of two or three, so the run id represents the pin. 0 is a
+            durable no arm.
    Fail     a failed read or eviction before the put: forget the promise, never pin to none
    Put      storage.put(ARM_KEY). Reopening with a pin always reads it, never a new decision.
    Record   insert agent_arms. Failure, eviction after Put, a retry after the insert or losing
@@ -18,11 +19,11 @@
    Bounds: three ids, windows [1,3), [2,3) and [3,4), clock 0..4, one fresh thread and two
    callers. Broken: omit the insert guard. BrokenPin: let a second open decide independently.
    Code (compared with this model; npm run models -- --stamp ModelRuns):
-     src/modelruns.js comparison 0974a036
+     src/modelruns.js comparison d4fb8a7b
      src/modelruns.js schedule f6fc5971
      src/modelruns.js currentRun ad53b0ee
      src/agent/agent.js ThreadAgent.currentArm 9ee60308
-     src/agent/arms.js pinnedArm 9062ec89
+     src/agent/arms.js pinnedArm e645e2cb
 *)
 EXTENDS Naturals, FiniteSets
 CONSTANTS Guard, Share

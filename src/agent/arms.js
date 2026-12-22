@@ -44,7 +44,7 @@ export async function pinnedArm({
         until: run.until,
         model: arm.model,
         control: run.modelTest.control,
-        cost: arm.id === 'candidate' ? run.modelTest.prices : undefined,
+        cost: arm.prices,
       };
     }
     await storage.put(ARM_KEY, pin);

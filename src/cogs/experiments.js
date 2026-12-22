@@ -251,12 +251,13 @@ const worseOf = (better) => (better === 'higher' ? 'lower' : 'higher');
  * `exploratory`: a metric the plan did not name when the window opened (`lockedNames`). `level`
  * its place in the hierarchy (src/experimentmetrics.js LEVELS, the catalog's where the plan's copy
  * has none), `final` when the last of its threads will be old enough, where that is after `now`.
+ * It is of one arm against the baseline: `other`, or the first that is not the baseline.
  */
 export function scorecardOf(x, summary, named, defs, past, {
   lockedNames = null, catalog = {}, now = Date.now(),
+  other = x.arms.find((a) => a.id !== x.default)?.id,
 } = {}) {
   const base = x.default;
-  const other = x.arms.find((a) => a.id !== base)?.id;
   const factsOf = (id) => {
     const a = summary?.arms.find((arm) => arm.id === id);
     return a ? armFacts(a) : null;
@@ -395,17 +396,28 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
     const { named, defs } = metricsOf(x, state);
     const locked = state?.locked ? versions.find((v) => v.version === state.locked) : null;
     const summary = summaries.get(x.id) || null;
-    const actual = x.modelTest && summary?.arms.find((a) => a.id === 'candidate')?.models;
-    const fallback = actual && Object.keys(actual).some((m) => m !== x.modelTest.candidate);
+    // The candidates' arms whose requests, some or all, ran on another model than theirs.
+    const fallbacks = (x.modelTest ? x.arms : []).filter((a) => a.id !== x.default).map((a) => {
+      const ran = Object.keys(summary?.arms.find((s) => s.id === a.id)?.models || {});
+      const how = ran.includes(a.model) ? 'some' : 'all';
+      return ran.some((m) => m !== a.model) ? { arm: a.id, how } : null;
+    }).filter(Boolean);
     const units = built ? pastUnits(x, built, pick) : null;
-    const scorecard = scorecardOf(
+    // A scorecard for each arm against the baseline: the first's, and those of any more.
+    const [scorecard, ...more] = x.arms.filter((a) => a.id !== x.default).map((a) => scorecardOf(
       x,
       summary,
       named,
       defs,
       units,
-      { lockedNames: locked ? namedMetrics(locked.plan) : null, catalog: register.metrics, now },
-    );
+      {
+        lockedNames: locked ? namedMetrics(locked.plan) : null,
+        catalog: register.metrics,
+        now,
+        other: a.id,
+      },
+    ));
+    const later = x.arms.filter((a) => a.id !== x.default).slice(1);
     const status = statusOf(x, env, now);
     const last = dayOf(Math.min(now, Date.parse(x.until) - 1));
     const eff = effective(x.planned ? null : x, state?.plan);
@@ -423,7 +435,7 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
       arms: eff.arms,
       baseline: eff.baseline,
       pinned: Boolean(x.pinned),
-      ...(fallback ? { candidateFallback: Object.hasOwn(actual, x.modelTest.candidate) ? 'some' : 'all' } : {}),
+      ...(fallbacks.length ? { fallbacks } : {}),
       released: x.released || null,
       holding: Boolean(x.pinned && holding(x, now) && status === 'ended'),
       measure: x.measure || null,
@@ -433,6 +445,9 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
         && Date.parse(state.plan.until) > Date.parse(x.until) ? state.plan.until : null,
       plan: state,
       scorecard,
+      ...(more.length ? {
+        others: more.map((card, i) => ({ arm: later[i].id, scorecard: card })),
+      } : {}),
       series: status === 'running' || status === 'ended'
         ? seriesOf(x, defs[named.primary], rows, drafts, last) : [],
       pre: pre && {
@@ -510,6 +525,9 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
     summary: undefined,
     series: undefined,
     scorecard: x.scorecard.map((m) => ({ ...m, past: undefined })),
+    others: x.others?.map((o) => ({
+      ...o, scorecard: o.scorecard.map((m) => ({ ...m, past: undefined })),
+    })),
   });
   return {
     now: new Date(now).toISOString(),

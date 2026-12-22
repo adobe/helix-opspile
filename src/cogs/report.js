@@ -760,7 +760,7 @@ export function experimentsOf(
         ...(turns[id] ? { turns: turns[id][a.id] || null } : {}),
         ...(outcomes[id] ? { outcomes: outcomes[id][a.id] || noOutcomes() } : {}),
         label: def?.arms.find((x) => x.id === a.id)?.label || a.id,
-        ...(def?.modelTest ? { requestedModel: def.modelTest[a.id] } : {}),
+        ...(def?.modelTest ? { requestedModel: def.arms.find((x) => x.id === a.id)?.model } : {}),
         output: a.metrics.output_tokens?.quantity || 0,
         hitRate: a.prompt > 0 ? read / a.prompt : null,
         toolErrorRate: a.toolCalls > 0 ? a.toolErrors / a.toolCalls : null,
