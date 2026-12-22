@@ -98,6 +98,15 @@ export function compatibleModel(control, id) {
 export const candidateModels = (control) => Object.keys(bedrock)
   .filter((id) => compatibleModel(control, id) && bedrock[id].cost.input > 0).sort().reverse();
 
+/** A profile's model whatever its geography and version: `claude-opus-5-5`, `gpt-6.3-astra`. */
+export const modelKey = (id) => String(id || '')
+  .replace(/^(?:[a-z]{2,6}\.)?(?:anthropic|openai)\./, '')
+  .replace(/-v\d+(?::\d+)?$/, '');
+
+/** A profile's model as people call it, `Claude Opus 5.5`, or its id where no catalog knows it. */
+export const modelName = (id) => (CLAUDE[modelKey(id)] || bedrock[id])?.name
+  .replace(/ \([^)]*\)$/, '') || String(id || '');
+
 /** Why agents cannot run with this environment, or null. */
 export function modelProblem(env) {
   const needed = env.AGENT_BASE_URL ? ['AGENT_MODEL', 'BEDROCK_API_KEY']
@@ -196,7 +205,7 @@ export function fittingApi(api) {
  * no such inference profile), rather than that this request failed: a 403, a 404, or a 400 about
  * the model identifier, before any of the answer came.
  */
-export const unusableModel = (message) => /\b(?:403|404)\b|access ?denied|not (?:authorized|entitled|subscribed)|don'?t have access|(?:invalid|unknown|unsupported) model|model identifier|model (?:id )?(?:is )?not (?:found|supported|available)|marketplace/i
+export const unusableModel = (message) => /\b(?:403|404)\b|access ?denied|not (?:authorized|entitled|subscribed)|don'?t have access|(?:invalid|unknown|unsupported) model|model identifier|model (?:id )?(?:is )?not (?:found|supported|available)|marketplace|data retention/i
   .test(String(message?.errorMessage || ''));
 
 /** How long a model that could not be used is not asked again, in this isolate. */
@@ -268,11 +277,11 @@ function textOnly(context) {
 }
 
 /**
- * The API as the agent's experiment arms (src/experiments.js) and AGENT_MODEL have it at each
+ * The API as the agent's experiment arms (src/experiments.js) and the lineup have it at each
  * request, since they change while the agent runs: `retention()`, the prompt cache retention
  * instead of the one the request asks for (one that asks for none, a compaction's, keeps asking
  * for none); `model()`, a Bedrock model id to ask instead of the session's, or null
- * (src/agent/arms.js `askedModel`). That model is asked as itself (its prices and limits, and
+ * (src/agent/arms.js `requestModel`). That model is asked as itself (its prices and limits, and
  * pi-ai drops the other model's thinking from the history), and a model that cannot be used falls
  * back to the session's (`fallbackStream`), for UNUSABLE_MS, logged; without `fallback`, its
  * failure is the answer (`testModel`).
@@ -322,10 +331,10 @@ export const resetUnusable = () => unusable.clear();
 /**
  * The models the provider offers: AGENT_MODEL, and every Claude model pi-ai knows at the same
  * inference profile (`us.anthropic.claude-opus-5-5` beside `us.anthropic.claude-sonnet-5-5`). A
- * session names the model it was started with, so the threads started before AGENT_MODEL changed
- * still name the old one: pi resolves it before every request, which `armApi` then sends to
- * AGENT_MODEL, and it is what they fall back to when AGENT_MODEL cannot be used. A model the
- * provider did not offer would fail every request of theirs (no model).
+ * session names the model it was started with, the AGENT_MODEL of the time: pi resolves it before
+ * every request, which `armApi` then sends to the model the lineup says (src/lineups.js), and it is
+ * what they fall back to when that one cannot be used. A model the provider did not offer would
+ * fail every request of theirs (no model).
  */
 export function offeredModels(env) {
   if (!env.AGENT_MODEL) {

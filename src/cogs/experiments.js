@@ -47,7 +47,7 @@ import {
 import {
   balance, crossCells, interaction, overlapOf,
 } from '../experimentoverlap.js';
-import { candidateModels } from '../agent/model.js';
+import { lineupEvents, readLineups } from '../lineups.js';
 import { modelRun } from '../modelruns.js';
 import { PAST_DAYS, readPasts } from '../experimentpast.js';
 import { windowThreads } from '../experimentstates.js';
@@ -71,8 +71,11 @@ const BY_MEASURE = {
   prompt: 'cost_per_m_prompt', drafts: 'cost_per_accepted_draft', replies: 'cost_per_reply',
 };
 
-/** An experiment registered in D1 only, not in the code yet: its plan's window, unit and arms. */
-const plannedOf = (id, plan) => (plan.modelTest ? modelRun(id, plan) : {
+/**
+ * An experiment registered in D1 only, not in the code yet: its plan's window, unit and arms; a
+ * model comparison over by the first of `lineups` (src/modelruns.js).
+ */
+const plannedOf = (id, plan, lineups) => (plan.modelTest ? modelRun(id, plan, lineups[0]?.at) : {
   id,
   title: plan.title || id,
   from: plan.from,
@@ -334,9 +337,11 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
   const only = url.searchParams.get('id') || null;
   const pick = (r) => (!orgs.length || orgs.includes(r.org))
     && (!teams.length || teams.includes(r.team));
-  const register = await readRegister(env);
+  const [register, lineups] = await Promise.all([readRegister(env), readLineups(env)]);
+  const events = [...register.events, ...lineupEvents(lineups)]
+    .sort((a, b) => a.at.localeCompare(b.at));
   const planned = Object.entries(register.plans).filter(([id]) => !codeOf(id))
-    .map(([id, versions]) => plannedOf(id, versions.at(-1).plan));
+    .map(([id, versions]) => plannedOf(id, versions.at(-1).plan, lineups));
   const all = [...EXPERIMENTS, ...planned];
   const runs = all.filter((x) => !x.planned);
   const started = runs.filter((x) => Date.parse(x.from) <= now);
@@ -452,7 +457,7 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
         ? seriesOf(x, defs[named.primary], rows, drafts, last) : [],
       pre: pre && {
         ...pre,
-        events: register.events.filter((e) => e.at >= pre.from && e.at < pre.until),
+        events: events.filter((e) => e.at >= pre.from && e.at < pre.until),
         running: all.filter((y) => y.id !== x.id && overlapOf(pre, spanOf(y, Infinity)))
           .map((y) => y.id),
       },
@@ -536,9 +541,7 @@ export async function experimentsReport(env, url, { now = Date.now() } = {}) {
     level,
     experiments: experiments.map((x) => (x.id === only ? x : light(x))),
     overlaps: overlaps.map((o) => (o.a === only || o.b === only ? o : { ...o, cells: undefined })),
-    events: register.events,
-    control: env.AGENT_MODEL || null,
-    modelCandidates: candidateModels(env.AGENT_MODEL),
+    events,
     levels: LEVELS,
     metrics: Object.values(register.metrics),
     facts: Object.entries(FACTS).map(([id, f]) => ({
@@ -559,7 +562,7 @@ export async function metricsReview(env, url, { now = Date.now() } = {}) {
   const teams = csv(url.searchParams.get('team'));
   const pick = (r) => (!orgs.length || orgs.includes(r.org))
     && (!teams.length || teams.includes(r.team));
-  const register = await readRegister(env);
+  const [register, lineups] = await Promise.all([readRegister(env), readLineups(env)]);
   const ran = EXPERIMENTS.filter((x) => Date.parse(x.from) <= now && !x.pinned);
   const first = ran.map((x) => Date.parse(x.from)).sort((a, b) => a - b)[0] ?? now;
   const from = dayOf(first);
@@ -603,7 +606,7 @@ export async function metricsReview(env, url, { now = Date.now() } = {}) {
   const plans = Object.entries(register.plans).map(([id, versions]) => {
     const code = codeOf(id);
     const { plan } = versions.at(-1);
-    return { ...plan, id, status: statusOf(code || plannedOf(id, plan), env, now) };
+    return { ...plan, id, status: statusOf(code || plannedOf(id, plan, lineups), env, now) };
   });
   // How much of its window each has had: what a running one's numbers will grow by.
   const share = Object.fromEntries(ran.map((x) => {

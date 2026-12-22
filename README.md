@@ -179,7 +179,7 @@ Nothing below is committed; set it on the Worker.
 | `ACCESS_TEAM_DOMAIN` | var | `https://<team>.cloudflareaccess.com` |
 | `LEASE_LIMIT` | rate limiter | Optional. Set deploy variable `LEASE_RATE_NAMESPACE` to a dedicated rate-limiter namespace to enable native session enrollment and limit public upgrades (12 per minute per object at the edge). No operator secret in the Worker. Leave unset without compatible WASI and native slicc releases. |
 | `ACCESS_AUD` | var | Audience tag of the Access application in front of `/inbox` and `/api` |
-| `AGENT_MODEL` | var | Optional: the Bedrock inference profile of the thread agents' model, e.g. `us.anthropic.claude-opus-5-5`. A change reaches every agent at its next request, those started with another model too (docs/ARCHITECTURE.md, "Changing AGENT_MODEL"). Agents are off without it. |
+| `AGENT_MODEL` | var | Optional: the Bedrock inference profile the thread agents start with and fall back to, e.g. `us.anthropic.claude-opus-5-5`. It is the model they run until the admin team sets others on the Models page (docs/ARCHITECTURE.md, "The models' lineup"), and says their geography. Agents are off without it. |
 | `AGENT_CHANNELS` | var | Optional: comma-separated channel ids (Slack or Teams) where thread agents run until someone turns them off on the team's page (Teams, **Thread agents**, which also turns them on elsewhere) |
 | `QUIET_EXEMPT` | var | Optional: comma-separated channel ids, or `<channel id>/<bot user id>` pairs, whose threads (all of them, or those the bot starts) the quiet experiment leaves out: their agents take every turn, however quiet the channel (`src/quiet.js`) |
 | `AGENT_GATEWAY` | var | The AI Gateway (id) agents call Bedrock through |
@@ -517,16 +517,14 @@ bases (OKF; see ARCHITECTURE, "Thread agents"). To turn them on:
 4. Turn agents on or off per channel on the team's page in Teams (**Thread agents**): the
    admin team for every channel, team managers for their teams' channels.
 
-**Compare models.** In **COGS → Experiments → Compare models**, an admin can test a Bedrock profile
-against the deployed Claude model without a deploy. For example, choose `us.openai.gpt-6.3-astra`
-for a US control, give the comparison a title and a new ID such as `astra-63`, then review the UTC
-dates and metrics. A second candidate is optional. Check that the Bedrock key may invoke each
-profile first (`POST /api/admin/cogs/experiments/test-model` with `{ "model": "<profile>" }` asks it
-once from the Worker), and that the account's data retention mode allows it (Claude Opus 5.6 needs
-`aws_review`). **Schedule comparison** commits the dates and models and splits new thread agents
-equally between the models for that window. The default is two weeks starting tomorrow. Check the
-actual models in the arms' totals for fallbacks. See "Scheduled model comparisons" in
-docs/ARCHITECTURE.md.
+**Choosing the models.** **COGS → Models** sets the agents' models without a deploy: the base, and
+the models new threads are split between equally. When a model comes out, **Change the models**, add
+its Bedrock profile (`us.anthropic.claude-opus-5-6`), make it the base if you like, and save: it is
+asked once first, and refused if the Bedrock key or the account's data retention mode does not allow
+it. Keep the old base in the split for a while, so that the new one can be compared with everything
+before it. The page compares every model that ever ran. See "The models' lineup" in
+docs/ARCHITECTURE.md. `POST /api/admin/cogs/experiments/test-model` with `{ "model": "<profile>" }`
+only asks a model, and changes nothing.
 
 GitHub repositories the agents may read are rows in `agent_repos`, data like the rules:
 `INSERT INTO agent_repos (scope, slug, url, note) VALUES ('org', 'acme', 'https://github.com/acme/site', 'their site')`

@@ -15,6 +15,7 @@ import { admin } from '../src/admin.js';
 import { GITHUB_MCP_URL } from '../src/agent/globals.js';
 import { FLUFFYJAWS_MCP_URL } from '../src/agent/fluffyjaws.js';
 import { SLACK_MCP_URL } from '../src/agent/slackmcp.js';
+import { saveLineup } from '../src/lineups.js';
 import { kbAdmin } from '../src/kbadmin.js';
 import { pkcs8Pem } from '../src/github.js';
 import { consume } from '../src/normalizer.js';
@@ -2007,6 +2008,19 @@ export function createAdmin(store, {
     // And for the partners (src/orgpartners.js): Pied Piper works for ACME.
     if (url.pathname === '/api/admin/org-partners') {
       asked = { ...env, AI: DEV_PARTNER_CLEF };
+    }
+    // The agents' models (src/lineups.js) where agents may run, and a Bedrock that is made up:
+    // every model answers but a Fable, which the account may not use.
+    if (url.pathname === '/api/admin/cogs/experiments/models') {
+      asked = {
+        ...env, AI_GATEWAY_ACCOUNT: 'preview', AGENT_GATEWAY: 'preview', BEDROCK_API_KEY: 'made-up',
+      };
+      if (req.method === 'PUT') {
+        return saveLineup(asked, me, body, {
+          test: async (_, id) => (id.includes('fable')
+            ? { ok: false, error: '403 You don\'t have access to the model.' } : { ok: true }),
+        });
+      }
     }
     await followed;
     await reportFollows();

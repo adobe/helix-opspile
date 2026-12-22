@@ -13,13 +13,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  armModel, armOf, armTags, assignedArm, CACHE, cacheRetention, MODEL, running, tagOf, tagsOf,
+  armOf, armTags, assignedArm, CACHE, cacheRetention, MODEL, running, tagOf, tagsOf,
   untagged,
 } from '../src/experiments.js';
-import {
-  ARM_KEY, askedModel, pinnedArm, threadModel,
-} from '../src/agent/arms.js';
-import { d1 } from './d1.js';
+import { askedModel, threadModel } from '../src/agent/arms.js';
 import {
   agentModel, agentProvider, armApi, fallbackStream, resetUnusable,
 } from '../src/agent/model.js';
@@ -28,7 +25,6 @@ import {
 const names = Array.from({ length: 2000 }, (_, i) => `slack:T0000:C${1000 + i}:${1700000000 + i * 37}.000100`);
 const DURING = Date.parse('2026-11-10T12:00:00Z');
 const MODEL_DURING = Date.parse('2026-11-20T12:00:00Z');
-const RELEASED = Date.parse(MODEL.released);
 const ENV = { AGENT_MODEL: 'us.anthropic.claude-opus-5-5' };
 
 describe('experiments', () => {
@@ -86,48 +82,6 @@ describe('experiments', () => {
       assert.equal(assignedArm(MODEL, n).id, a.id);
     }
     assert.ok(Math.abs(counts.opus - counts.sonnet) < 200, JSON.stringify(counts));
-  });
-
-  it('ran Sonnet at the deployed model\'s inference profile, global or geo, until released', () => {
-    const at = MODEL_DURING;
-    assert.equal(armModel(ENV, 'sonnet', at), 'us.anthropic.claude-sonnet-5-5');
-    assert.equal(armModel({ AGENT_MODEL: 'global.anthropic.claude-opus-5-5' }, 'sonnet', at), 'global.anthropic.claude-sonnet-5-5');
-    assert.equal(armModel({ AGENT_MODEL: 'eu.anthropic.claude-opus-5-5' }, 'sonnet', at), 'eu.anthropic.claude-sonnet-5-5');
-    assert.equal(armModel(ENV, 'opus', at), null);
-    assert.equal(armModel(ENV, null, at), null);
-    // A Sonnet thread stayed on Sonnet once the default was Sonnet too.
-    const SONNET = { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' };
-    assert.equal(armModel(SONNET, 'sonnet', RELEASED - 1), 'us.anthropic.claude-sonnet-5-5');
-    // Released after the default was Sonnet: no arm changes a thread's model since.
-    assert.ok(RELEASED > Date.parse('2026-12-01T00:00:00Z'));
-    assert.equal(armModel(ENV, 'sonnet', RELEASED), null);
-    assert.equal(armModel(SONNET, 'sonnet', RELEASED), null);
-  });
-
-  it('asks AGENT_MODEL for every agent, whatever its session started with, once released', () => {
-    assert.equal(askedModel(ENV, 'sonnet', MODEL_DURING), 'us.anthropic.claude-sonnet-5-5');
-    assert.equal(askedModel(ENV, 'sonnet', RELEASED), ENV.AGENT_MODEL);
-    assert.equal(askedModel(ENV, 'opus', MODEL_DURING), ENV.AGENT_MODEL);
-    assert.equal(askedModel(ENV, null, MODEL_DURING), ENV.AGENT_MODEL);
-    assert.equal(askedModel({}, null), null);
-  });
-
-  it('tags a pinned thread\'s model use by its pin, whenever it is, until released', () => {
-    const after = Date.parse(MODEL.until) + 86400000;
-    // The model experiment's tags only: the compaction experiment runs beside it.
-    const modelTags = (...args) => tagsOf(armTags(...args)).filter((t) => t.experiment === 'model')
-      .map((t) => `#${t.experiment}=${t.arm}`).join('');
-    assert.equal(modelTags('t', MODEL_DURING, ENV, { model: 'sonnet' }), '#model=sonnet');
-    assert.equal(modelTags('t', after, ENV, { model: 'sonnet' }), '#model=sonnet');
-    assert.equal(modelTags('t', MODEL_DURING, ENV, { model: null }), '');
-    assert.equal(modelTags('t', MODEL_DURING, ENV), '');
-    // And after the default changed: the pin was made when it applied.
-    assert.equal(modelTags('t', after, { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }, { model: 'sonnet' }), '#model=sonnet');
-    assert.equal(modelTags('t', after, { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' }, { model: 'opus' }), '#model=opus');
-    // Released: every thread runs AGENT_MODEL, and no arm's tag is on its use.
-    assert.equal(modelTags('t', RELEASED - 1, ENV, { model: 'sonnet' }), '#model=sonnet');
-    assert.equal(modelTags('t', RELEASED, ENV, { model: 'sonnet' }), '');
-    assert.equal(modelTags('t', RELEASED, ENV, { model: 'opus' }), '');
   });
 
   it('asks for the retention the agent is in at each request, but none where none was asked', () => {
@@ -229,126 +183,7 @@ describe('experiments', () => {
     assert.deepEqual(late.map((e) => e.type), ['start', 'error']);
   });
 
-  /** A Durable Object's storage, as the agent has it. */
-  const storageOf = (init = {}) => {
-    const m = new Map(Object.entries(init));
-    return {
-      m, get: async (k) => m.get(k), put: async (k, v) => { m.set(k, v); },
-    };
-  };
-
-  it('pins a thread that first starts in the window to its arm, for good', async () => {
-    const DB = d1();
-    const env = { ...ENV, DB };
-    const sonnet = names.find((n) => assignedArm(MODEL, n).id === 'sonnet');
-    const storage = storageOf();
-    assert.equal(await pinnedArm({
-      storage, env, name: sonnet, now: MODEL_DURING,
-    }), 'sonnet');
-    assert.equal(storage.m.get(ARM_KEY).recorded, true);
-    assert.deepEqual(DB.sqlite.prepare('SELECT name, experiment, arm FROM agent_arms').all()
-      .map((r) => ({ ...r })), [{ name: sonnet, experiment: 'model', arm: 'sonnet' }]);
-    // After the window, it stays: no thread changes model.
-    assert.equal(await pinnedArm({
-      storage, env, name: sonnet, now: Date.parse(MODEL.until) + 86400000,
-    }), 'sonnet');
-  });
-
-  it('keeps a thread that started before the window, or after it, on the deployed model', async () => {
-    const DB = d1();
-    const env = { ...ENV, DB };
-    const sonnet = names.find((n) => assignedArm(MODEL, n).id === 'sonnet');
-    // Started before: delivered or metered already. Then the window opens: still none.
-    for (const init of [{ mark: '1700000000.000100' }, { 'cogs:usage': {} }]) {
-      const storage = storageOf(init);
-      // eslint-disable-next-line no-await-in-loop
-      assert.equal(await pinnedArm({
-        storage, env, name: sonnet, now: MODEL_DURING,
-      }), null);
-    }
-    // First started before the window: pinned to none, then kept so.
-    const early = storageOf();
-    assert.equal(await pinnedArm({
-      storage: early, env, name: sonnet, now: Date.parse(MODEL.from) - 1,
-    }), null);
-    assert.equal(await pinnedArm({
-      storage: early, env, name: sonnet, now: MODEL_DURING,
-    }), null);
-    // After the window, and knowledge bases: none.
-    assert.equal(await pinnedArm({
-      storage: storageOf(), env, name: sonnet, now: Date.parse(MODEL.until),
-    }), null);
-    assert.equal(await pinnedArm({
-      storage: storageOf(), env, name: 'kb:helix:acme', now: MODEL_DURING,
-    }), null);
-    assert.equal(DB.sqlite.prepare('SELECT COUNT(*) AS n FROM agent_arms').get().n, 0);
-  });
-
-  it('records a pin it could not write to D1 the next time, without deciding it again', async () => {
-    const sonnet = names.find((n) => assignedArm(MODEL, n).id === 'sonnet');
-    const storage = storageOf();
-    const broken = {
-      prepare: () => {
-        throw new Error('D1 down');
-      },
-    };
-    const { log } = console;
-    console.log = () => {};
-    try {
-      assert.equal(await pinnedArm({
-        storage, env: { ...ENV, DB: broken }, name: sonnet, now: MODEL_DURING,
-      }), 'sonnet');
-    } finally {
-      console.log = log;
-    }
-    assert.equal(storage.m.get(ARM_KEY).recorded, false);
-    // Delivered since, and later than the window: the pin stands, and is recorded now.
-    storage.m.set('mark', '1700000000.000100');
-    const DB = d1();
-    assert.equal(await pinnedArm({
-      storage, env: { ...ENV, DB }, name: sonnet, now: Date.parse(MODEL.until) + 1,
-    }), 'sonnet');
-    assert.equal(storage.m.get(ARM_KEY).recorded, true);
-    assert.equal(DB.sqlite.prepare('SELECT arm FROM agent_arms').get().arm, 'sonnet');
-  });
-
-  it('names the model a thread runs: the one it asks, else its session\'s', async () => {
-    resetUnusable();
-    const SONNET = { AGENT_MODEL: 'us.anthropic.claude-sonnet-5-5' };
-    const session = (modelId) => async () => ({ model: { provider: 'opspile-bedrock', modelId } });
-    const opusSession = session('us.anthropic.claude-opus-5-5');
-    const sonnetSession = session(SONNET.AGENT_MODEL);
-    // Started on Sonnet, the default Opus again: Opus, for its tools' use and its status.
-    assert.equal(await threadModel({
-      env: ENV, arm: null, agent: sonnetSession, now: RELEASED,
-    }), ENV.AGENT_MODEL);
-    assert.equal(await threadModel({
-      env: SONNET, arm: null, agent: opusSession, now: RELEASED,
-    }), SONNET.AGENT_MODEL);
-    // Pinned to Sonnet, its session naming Opus: Sonnet while the pins held, Opus since.
-    assert.equal(await threadModel({
-      env: ENV, arm: 'sonnet', agent: opusSession, now: MODEL_DURING,
-    }), 'us.anthropic.claude-sonnet-5-5');
-    assert.equal(await threadModel({
-      env: ENV, arm: 'sonnet', agent: opusSession, now: RELEASED,
-    }), ENV.AGENT_MODEL);
-    assert.equal(await threadModel({
-      env: ENV, arm: 'opus', agent: opusSession, now: MODEL_DURING,
-    }), ENV.AGENT_MODEL);
-    // Nothing to ask: the session's, else nothing.
-    assert.equal(await threadModel({
-      env: {}, arm: null, agent: sonnetSession,
-    }), SONNET.AGENT_MODEL);
-    assert.equal(await threadModel({
-      env: {},
-      arm: null,
-      agent: async () => {
-        throw new Error('no conversation');
-      },
-    }), undefined);
-  });
-
-  it('moves a Sonnet session to AGENT_MODEL mid-thread, and back while it cannot be used', async () => {
+  it('moves a Sonnet session to the base model mid-thread, and back while it cannot be used', async () => {
     resetUnusable();
     const OPUS = ENV.AGENT_MODEL;
     const SONNET = 'us.anthropic.claude-sonnet-5-5';
@@ -416,7 +251,7 @@ describe('experiments', () => {
     try {
       const { createModels } = await import('@earendil-works/pi-ai/models');
       const models = createModels();
-      models.setProvider(agentProvider(env, { model: () => askedModel(env, null, RELEASED) }));
+      models.setProvider(agentProvider(env, { model: () => askedModel(env, null, null) }));
       const session = models.getModel('opspile-bedrock', SONNET);
       await models.completeSimple(session, context, { reasoning: 'medium' });
       // Asked as Opus, adaptively: Sonnet's signed thinking is not Opus's to read, and goes;
@@ -435,11 +270,15 @@ describe('experiments', () => {
       assert.deepEqual(own.content.map((b) => b.type), ['thinking', 'text', 'tool_use']);
       assert.match(logs.join('\n'), /model unusable/);
       const agent = async () => ({ model: { provider: 'opspile-bedrock', modelId: SONNET } });
-      assert.equal(await threadModel({ env, arm: null, agent }), SONNET);
+      assert.equal(await threadModel({
+        env, lineup: null, pin: null, agent,
+      }), SONNET);
       await models.completeSimple(session, context, { reasoning: 'medium' });
       assert.equal(bodies.at(-1).model, SONNET);
       resetUnusable();
-      assert.equal(await threadModel({ env, arm: null, agent }), OPUS);
+      assert.equal(await threadModel({
+        env, lineup: null, pin: null, agent,
+      }), OPUS);
       // A session on AGENT_MODEL is asked as it is.
       bodies.length = 0;
       refuse = false;

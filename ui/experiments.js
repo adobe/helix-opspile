@@ -395,7 +395,7 @@ function fromUrl() {
 }
 
 /** Which answer a view reads: the metrics' review, or the experiments. */
-const kindOf = (view) => ({ _metrics: 'metrics', _impact: 'impact' }[view] || 'experiments');
+const kindOf = (view) => ({ _models: 'models', _metrics: 'metrics', _impact: 'impact' }[view] || 'experiments');
 
 /** The answer for the view on screen (an experiment's every table with `id`). */
 async function load() {
@@ -409,7 +409,7 @@ async function load() {
   try {
     // The Impact view's period (src/impact.js PERIODS), from the address.
     if (kind === 'impact' && state.q.days) p.set('days', state.q.days);
-    const path = { metrics: 'experiments/metrics', impact: 'impact' }[kind] || 'experiments';
+    const path = { models: 'experiments/models', metrics: 'experiments/metrics', impact: 'impact' }[kind] || 'experiments';
     const res = await fetch(`/api/admin/cogs/${path}?${p}`, { credentials: 'same-origin' });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
@@ -435,7 +435,7 @@ function go(url, { push = true } = {}) {
   load();
 }
 
-const byId = (id) => state.data?.experiments.find((x) => x.id === id) || null;
+const byId = (id) => state.data?.experiments?.find((x) => x.id === id) || null;
 const titleOf = (id) => byId(id)?.title || id;
 const armLabel = (x, id) => x.arms.find((a) => a.id === id)?.label || id;
 const otherArm = (x) => x.arms.find((a) => a.id !== x.baseline)?.id;
@@ -450,6 +450,7 @@ function renderBar() {
   const views = [
     ['costs', 'Costs', `/inbox/cogs${Address.query(filters())}`, false],
     ['list', 'Experiments', hrefOf(), state.view === 'list' || state.view === 'experiment'],
+    ['_models', 'Models', hrefOf({ view: '_models' }), state.view === '_models'],
     ['_metrics', 'Metrics', hrefOf({ view: '_metrics' }), state.view === '_metrics'],
     ['_impact', 'Impact', hrefOf({ view: '_impact' }), state.view === '_impact'],
   ];
@@ -636,7 +637,7 @@ function runningCard(d) {
   const reach = reachOf(running.flatMap(cardsOf).map((c) => primaryIn(c.scorecard)?.judged));
   const rows = running.map((x) => scoreRows(x, reach, d.now)).join('');
   const next = coming.map((x) => `<li><a href="${esc(hrefOf({ id: x.id }))}">${esc(x.title)}</a> <span class="sub">${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}</span> ${statusBadge(x)} ${registration(x)}</li>`).join('');
-  return `<div class="card"><h2 class="split"><span>Running <span class="sub">the primary metric, each other arm against the baseline, 95%</span></span><span>${d.modelCandidates?.length ? '<button type="button" class="link" data-edit="models">Compare models</button> · ' : ''}<button type="button" class="link" data-edit="new">Register an experiment</button></span></h2>
+  return `<div class="card"><h2 class="split"><span>Running <span class="sub">the primary metric, each other arm against the baseline, 95%</span></span><span><a href="${esc(hrefOf({ view: '_models' }))}" data-view="_models">Compare models</a> · <button type="button" class="link" data-edit="new">Register an experiment</button></span></h2>
     ${rows ? `<div class="scroll"><table class="score">
       <thead><tr><th>Experiment</th><th>Primary metric</th><th class="plot"><span class="axis"><span>−${Math.round(reach * 100)}%</span><span>0</span><span>+${Math.round(reach * 100)}%</span></span></th><th class="n">Change</th><th>Guardrails</th></tr></thead>
       <tbody>${rows}</tbody></table></div>` : '<p class="empty">None running.</p>'}
@@ -696,7 +697,7 @@ function endedCard(d) {
 
 function eventsCard(d) {
   const rows = [...d.events].reverse().map((e) => `<tr><td class="when">${esc(md(e.at))}</td><td>${esc(e.title)}${e.note ? `<div class="sub">${esc(e.note)}</div>` : ''}</td><td class="sub">${esc(e.by || 'the register')}</td>
-    <td class="n">${state.confirm === `event:${e.id}` ? `<button type="button" class="danger" data-delete-event="${e.id}">Remove for good</button>` : `<button type="button" class="link" data-ask="event:${e.id}">Remove</button>`}</td></tr>`).join('');
+    <td class="n">${e.id ? `${state.confirm === `event:${e.id}` ? `<button type="button" class="danger" data-delete-event="${e.id}">Remove for good</button>` : `<button type="button" class="link" data-ask="event:${e.id}">Remove</button>`}` : ''}</td></tr>`).join('');
   return `<div class="card"><h2>Events <span class="sub">what changed for every arm at once: a figure across one is read as such</span></h2>
     ${rows ? `<div class="scroll"><table><tbody>${rows}</tbody></table></div>` : '<p class="empty">None.</p>'}
     <form class="form" id="eventForm"><label class="fld"><span>When (UTC)</span><input type="datetime-local" name="at" required></label>
@@ -943,6 +944,88 @@ function experimentView() {
     ${totalsCard(x)}`;
 }
 
+// ---- the models -----------------------------------------------------------------------------
+
+const ROLE = { base: ['Base', 'good'], split: ['In the split', ''], retired: ['Retired', ''] };
+const modelIn = (d, key) => d.models.find((m) => m.key === key)?.name || key;
+const day = (t) => esc(md(t));
+
+/** The models that work now, or the form that changes them. */
+function lineupCard(d) {
+  if (state.edit?.kind === 'lineup') return lineupForm(d);
+  const { models, base, at, by } = d.lineup;
+  const share = models.length > 1 ? `1 in ${num(models.length)}` : 'all';
+  const phase = d.phases.find((p) => p.lineup === d.lineup.version);
+  const rows = models.map((m) => `<tr><td>${esc(m.name)}<div class="sub"><code>${esc(m.model)}</code></div></td>
+      <td>${badge(...ROLE[m.model === base ? 'base' : 'split'])}</td><td class="n">${share}</td>
+      <td class="n">${num(phase?.arms.find((a) => a.model === m.key)?.threads || 0)}</td></tr>`).join('');
+  return `<div class="card"><h2 class="split"><span>Working now <span class="sub">${at ? `since ${day(at)}${by ? `, set by ${esc(by)}` : ''}` : 'as deployed'}</span></span>${d.problem ? '' : '<button type="button" class="link" data-edit-lineup>Change the models</button>'}</h2>
+    ${d.problem ? `<p class="hint warn">Agents are off: ${esc(d.problem)}.</p>` : ''}
+    <div class="scroll"><table><thead><tr><th>Model</th><th>Role</th><th class="n">New threads</th><th class="n">Started since</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">The base runs every thread that is pinned to no other model, and the knowledge bases. New threads are split equally between all of them, and keep their model while it is here. A model that does not answer falls back to ${esc(d.fallback)}.</p></div>`;
+}
+
+/** What the lineup is to become: which models, which of them the base, and why. */
+function lineupForm(d) {
+  const { models, base } = state.edit;
+  const known = (id) => d.candidates.find((c) => c.model === id)?.name || id;
+  const rows = models.map((m) => `<tr><td>${esc(known(m.model))}<div class="sub"><code>${esc(m.model)}</code></div></td>
+      <td><label class="check"><input type="radio" name="base" value="${esc(m.model)}"${m.model === base ? ' checked' : ''}${m.model.includes('.anthropic.') ? '' : ' disabled title="A GPT reads no images"'}> Base</label></td>
+      <td class="n">${m.model === base ? '' : `<button type="button" class="link" data-drop-model="${esc(m.model)}" aria-label="Remove ${esc(known(m.model))}">Remove</button>`}</td></tr>`).join('');
+  const rates = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
+  const listed = d.candidates.filter((c) => !models.some((m) => m.model === c.model));
+  return `<form class="card form" id="lineupForm"><h2>Change the models <span class="sub">at once, for every agent</span></h2>
+    <div class="scroll"><table><tbody>${rows}</tbody></table></div>
+    ${models.length < d.max ? `<div class="row"><label class="fld grow"><span>Add a model · Bedrock profile</span><input name="add" list="profiles" maxlength="100" autocomplete="off"></label><button type="button" data-add-model>Add</button></div>
+    <datalist id="profiles">${listed.map((c) => `<option value="${esc(c.model)}">${esc(c.name)}</option>`).join('')}</datalist>
+    <details><summary>Not in the list?</summary><p class="hint">For a new Claude or GPT profile in the same geography, enter its prices too, in USD per million tokens, before you add it.</p>
+      <div class="row">${rates.map(([k, label]) => `<label class="fld"><span>${label}</span><input type="number" name="${k}" min="0" step="any"></label>`).join('')}</div></details>` : ''}
+    <div class="row"><label class="fld grow"><span>Why</span><input name="why" maxlength="1000" value="${esc(state.edit.why || '')}"></label></div>
+    <p class="hint">A new model is asked once first, and refused if this account cannot use it. Threads of a model you remove go on with the base. To compare a new base with everything before it, keep the old one in the split for a while: models that never ran beside a common one cannot be compared.</p>
+    ${state.formError ? `<p class="hint err" role="alert">${esc(state.formError)}</p>` : ''}
+    <div class="actions"><button class="primary"${state.saving ? ' disabled' : ''}>${state.saving ? 'Asking the new models…' : 'Save and switch'}</button><button type="button" data-cancel>Cancel</button></div></form>`;
+}
+
+/** Every model against one of them, over all the phases (src/modelhistory.js `network`). */
+function againstCard(d) {
+  const base = d.models.find((m) => m.role === 'base')?.key;
+  const ref = d.models.some((m) => m.key === state.ref) ? state.ref : base;
+  const cell = (m, k) => {
+    const c = d.against[k.id]?.[ref]?.[m.key];
+    if (m.key === ref) return '<td class="n sub">reference</td>';
+    if (!c) return '<td class="n sub">–</td>';
+    const tone = { better: 'better', worse: 'worse' }[c.verdict] || '';
+    return `<td class="n"><span class="${tone}">${pctChange(c.change)}</span><div class="sub">${pctChange(c.lo)} to ${pctChange(c.hi)}</div></td>`;
+  };
+  const how = (m) => {
+    if (m.key === ref) return '';
+    const seen = d.metrics.map((k) => d.against[k.id]?.[ref]?.[m.key]).filter(Boolean);
+    if (!seen.length) return 'Nothing to compare yet';
+    const n = Math.max(...seen.map((c) => c.direct));
+    return n ? `Side by side in ${num(n)} phase${n === 1 ? '' : 's'}` : 'Through others';
+  };
+  const order = { base: 0, split: 1, retired: 2 };
+  const rows = [...d.models].sort((a, b) => order[a.role] - order[b.role] || String(b.first).localeCompare(String(a.first)))
+    .map((m) => `<tr><td>${esc(m.name)}<div class="badges">${badge(...ROLE[m.role])}</div></td><td class="n">${num(m.threads)}</td>${d.metrics.map((k) => cell(m, k)).join('')}<td>${how(m)}</td></tr>`).join('');
+  return `<div class="card"><h2 class="split"><span>Every model <span class="sub">against ${esc(modelIn(d, ref))}, 95%</span></span><label class="fld inline"><span>Against</span><select id="modelRef">${d.models.map((m) => `<option value="${esc(m.key)}"${m.key === ref ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label></h2>
+    <div class="scroll"><table class="score"><thead><tr><th>Model</th><th class="n">Threads</th>${d.metrics.map((k) => `<th class="n" title="${esc(k.description)}">${esc(k.label)}<div class="sub">${k.better === 'higher' ? 'higher' : 'lower'} is better</div></th>`).join('')}<th>Compared</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">Only what ran at the same time is compared, phase by phase, and put together. “Through others”: the two never ran at once, and are compared by the models both ran beside, so less surely. The intervals come from the counts of replies, drafts, calls and commits; looking often finds a difference by chance sooner than they say. Claude is counted at its base list price and GPT at its US one, which makes GPT look about 10% dearer than it is.</p></div>`;
+}
+
+/** The phases, the latest first: what each model came to while they worked side by side. */
+function phasesCard(d) {
+  const parts = d.phases.map((p) => {
+    const rows = p.arms.map((a) => `<tr><td>${esc(modelIn(d, a.model))}${a.model === p.base ? ' <span class="sub">(base)</span>' : ''}${a.fallback ? `<div class="sub warn">${Math.round(a.fallback * 100)}% ran on the fallback${a.counted ? '' : ': not compared'}</div>` : ''}</td>
+      <td class="n">${num(a.threads)}</td><td class="n">${num(a.replies)}</td><td class="n">${usd(a.usd)}</td>${d.metrics.map((k) => `<td class="n">${valueOf(a.values[k.id]?.value, k.format)}</td>`).join('')}</tr>`).join('');
+    return `<tbody><tr><th colspan="${4 + d.metrics.length}">${day(p.from)} – ${p.until ? day(p.until) : 'now'}${p.why ? ` <span class="sub">${esc(p.why)}</span>` : ''}</th></tr>${rows}</tbody>`;
+  }).join('');
+  return `<div class="card"><h2>Phases <span class="sub">the time between two changes: the threads that started in it, while it lasted</span></h2>
+    <div class="scroll"><table><thead><tr><th>Model</th><th class="n">Threads</th><th class="n">Replies</th><th class="n">Bedrock</th>${d.metrics.map((k) => `<th class="n">${esc(k.label)}</th>`).join('')}</tr></thead>${parts}</table></div>
+    <p class="hint">Compare the rows of a phase with each other, not with another phase's: the threads, the prompts and the tools were others.</p></div>`;
+}
+
+const modelsView = (d) => `${lineupCard(d)}${againstCard(d)}${phasesCard(d)}`;
+
 // ---- the metrics ----------------------------------------------------------------------------
 
 /**
@@ -1154,7 +1237,7 @@ const definitionOf = (m, retired) => ({
 // ---- the impact: how opspile gets cases moving (src/impact.js) ---------------------------
 
 /** The views beside the list and an experiment's. */
-const EXTRA_VIEWS = ['_metrics', '_impact'];
+const EXTRA_VIEWS = ['_models', '_metrics', '_impact'];
 
 /** Hours as a duration: minutes, hours or days. */
 function duration(h) {
@@ -1249,44 +1332,15 @@ function impactView(d) {
 const opt = (v, label, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
 const dateOf = (t) => (t ? new Date(Date.parse(t)).toISOString().slice(0, 10) : '');
 
-/** A ready-to-review comparison. Nothing is scheduled by opening the form. */
-function comparisonDraft(d) {
-  const today = Date.parse(d.now);
-  return {
-    from: new Date(today + DAY_MS).toISOString(),
-    until: new Date(today + 15 * DAY_MS).toISOString(),
-    primary: 'cost_per_reply', mde: 0.2,
-    hypothesis: 'The candidate lowers cost per reply without reducing draft acceptance or increasing tool errors.',
-    guardrails: [{ metric: 'acceptance', margin: 0.1 }, { metric: 'tool_error_rate', margin: 0.1 }],
-    decision: 'Check that the candidate served its traffic. Adopt only if cost per reply falls and both guardrails hold.',
-  };
-}
-
-function modelFields(d, p) {
-  const rates = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
-  const candidates = [['Candidate · Bedrock profile', d.modelCandidates[0]], ['Second candidate (optional)', '']];
-  const prices = candidates.map((_, i) => `<div class="row">${rates.map(([k, rate]) => `<label class="fld"><span>${i ? 'Second: ' : ''}${rate}</span><input type="number" name="${k}${i}" min="0" step="any"></label>`).join('')}</div>`).join('');
-  return `<p>Split new thread agents equally between <b>${esc(d.control)}</b> and each candidate. Existing threads and knowledge bases stay on their current model. GPT candidates receive text and tools only.</p>
-    <div class="row">${candidates.map(([label, value], i) => `<label class="fld grow"><span>${label}</span><input name="candidate${i}" list="profiles" value="${esc(value)}"${i ? '' : ' required'} maxlength="100" autocomplete="off"></label>`).join('')}
-      <datalist id="profiles">${d.modelCandidates.map((id) => `<option value="${esc(id)}"></option>`).join('')}</datalist>
-      <input type="hidden" name="control" value="${esc(d.control)}">
-      <label class="fld"><span>From (UTC)</span><input type="date" name="from" value="${dateOf(p.from)}" required></label>
-      <label class="fld"><span>Until (exclusive, UTC)</span><input type="date" name="until" value="${dateOf(p.until)}" required></label></div>
-    <details><summary>Unlisted profile?</summary><p class="hint">For a new Claude or GPT profile in the same geography, enter its ID above and its flat prices in USD per million tokens. Listed profiles use catalog prices.</p>
-      ${prices}</details>
-    <p class="hint">Scheduling locks the models and dates. Only one comparison can run at a time, for up to 28 days. All threads return to the deployed model at the end.</p>`;
-}
-
 /** A plan's form: a new experiment's (`x` null), or a version of `x`'s. */
 function planForm(x) {
   const d = state.data;
-  const compare = state.edit?.models;
-  const p = x?.plan?.plan || (compare ? comparisonDraft(d) : {});
+  const p = x?.plan?.plan || {};
   const supported = new Set(d.facts.filter((f) => f.daily && f.id !== 'prompt_usd').map((f) => f.id));
   // A retired metric only where the plan names it already (src/metricreview.js).
   const named = new Set([p.primary, ...(p.secondary || []), ...(p.guardrails || []).map((g) => g.metric)]);
   const metrics = [...d.metrics].filter((m) => !m.retired || named.has(m.id))
-    .filter((m) => !(compare || p.modelTest) || (supported.has(m.num) && supported.has(m.den)))
+    .filter((m) => !p.modelTest || (supported.has(m.num) && supported.has(m.den)))
     .sort((a, b) => a.label.localeCompare(b.label));
   const inCode = x && x.status !== 'planned';
   const now = Date.parse(d.now);
@@ -1297,7 +1351,7 @@ function planForm(x) {
   // Extending for power: the plan's new end, which the code then follows (powerCard).
   const extend = state.edit?.extend;
   const ends = extend ? `<div class="row"><label class="fld"><span>Ends (UTC), the day after its last</span><input type="date" name="until" value="${esc(dateOf(extend.until))}" min="${esc(dateOf(x.until))}" required></label></div>` : '';
-  const window = compare ? modelFields(d, p) : p.modelTest
+  const window = p.modelTest
     ? '<p class="hint">The comparison’s models and dates are fixed. You can amend its plan.</p>'
     : inCode
       ? `<p class="hint">Its window, unit and arms are set in the code: ${esc(md(x.from))} – ${esc(md(lastDay(x.until)))}, by ${esc(x.unit)}.${x.extension ? ` Its plan extends it to ${esc(md(lastDay(x.extension)))}.` : ''}</p>${ends}`
@@ -1308,8 +1362,8 @@ function planForm(x) {
       <div class="row">${arms.map((a, i) => `<label class="fld"><span>Arm ${i + 1}</span><input name="arm${i}" value="${esc(a.id)}" pattern="[a-z0-9][a-z0-9_-]{0,31}" required></label><label class="fld grow"><span>Its label</span><input name="label${i}" value="${esc(a.label)}" required></label>`).join('')}
       <label class="fld"><span>Baseline</span><select name="baseline">${arms.map((a, i) => opt(String(i), `Arm ${i + 1}`, a.id === (p.baseline || arms[0].id))).join('')}</select></label></div>`;
   return `<form class="card form plan" id="planForm">
-    <h2>${x ? `The plan of ${esc(x.title)}` : compare ? 'Compare models' : 'Register an experiment'} <span class="sub">${open ? 'its window is open: this is an amendment' : 'before its window opens'}</span></h2>
-    <div class="row"><label class="fld grow"><span>Title</span><input name="title" value="${esc(p.title || x?.title || '')}" required maxlength="120"></label>${compare ? '<label class="fld"><span>Experiment ID</span><input name="id" required pattern="[a-z][a-z0-9\\-]{1,31}" maxlength="32"></label>' : ''}</div>
+    <h2>${x ? `The plan of ${esc(x.title)}` : 'Register an experiment'} <span class="sub">${open ? 'its window is open: this is an amendment' : 'before its window opens'}</span></h2>
+    <div class="row"><label class="fld grow"><span>Title</span><input name="title" value="${esc(p.title || x?.title || '')}" required maxlength="120"></label></div>
     ${window}
     <div class="row"><label class="fld grow"><span>Hypothesis</span><textarea name="hypothesis" rows="2" maxlength="2000">${esc(p.hypothesis || '')}</textarea></label></div>
     <div class="row"><label class="fld"><span>Primary metric</span><select name="primary" required>${opt('', '–', !p.primary)}${Object.entries(LEVEL).map(([lv, [name]]) => {
@@ -1324,7 +1378,7 @@ function planForm(x) {
       <label class="fld grow"><span>Conclusion</span><textarea name="conclusion" rows="2" maxlength="2000">${esc(p.conclusion || '')}</textarea></label></div>` : ''}
     ${open ? `<div class="row"><label class="fld grow"><span>Why it is amended</span><textarea name="why" rows="2" maxlength="1000" required>${esc(extend?.why || '')}</textarea></label></div>` : ''}
     ${state.formError ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
-    <div class="actions"><button class="primary"${state.saving ? ' disabled' : ''}>${compare ? 'Schedule comparison' : `Save version ${num((x?.plan?.version || 0) + 1)}`}</button><button type="button" data-cancel>Cancel</button></div></form>`;
+    <div class="actions"><button class="primary"${state.saving ? ' disabled' : ''}>Save version ${num((x?.plan?.version || 0) + 1)}</button><button type="button" data-cancel>Cancel</button></div></form>`;
 }
 
 /** The plan in the form, as PUT /api/admin/cogs/experiments/plans takes it. */
@@ -1348,17 +1402,7 @@ function planOf(form, x) {
     const until = f.get('until') ? `${f.get('until')}T00:00:00Z` : x.extension;
     if (until) plan.until = until;
   }
-  if (!x && f.get('candidate0')) {
-    plan.from = `${f.get('from')}T00:00:00Z`;
-    plan.until = `${f.get('until')}T00:00:00Z`;
-    plan.modelTest = {
-      control: f.get('control'),
-      candidates: [0, 1].filter((i) => f.get(`candidate${i}`)?.trim()).map((i) => ({
-        model: f.get(`candidate${i}`).trim(),
-        prices: Object.fromEntries(['input', 'output', 'cacheRead', 'cacheWrite'].map((k) => [k, f.get(`${k}${i}`)])),
-      })),
-    };
-  } else if (!x || x.status === 'planned') {
+  if (!x || x.status === 'planned') {
     const arms = [0, 1, 2, 3].filter((i) => f.get(`arm${i}`)).map((i) => ({ id: f.get(`arm${i}`), label: f.get(`label${i}`) }));
     Object.assign(plan, {
       from: `${f.get('from')}T00:00:00Z`,
@@ -1390,6 +1434,26 @@ function metricForm(d) {
     <div class="row"><label class="fld grow"><span>What it is</span><textarea name="description" rows="2" maxlength="500">${esc(m.description || '')}</textarea></label></div>
     ${state.formError ? `<p class="hint err">${esc(state.formError)}</p>` : ''}
     <div class="actions"><button class="primary"${state.saving ? ' disabled' : ''}>Save</button><button type="button" data-cancel>Cancel</button></div></form>`;
+}
+
+/** What the lineup's form says so far, kept before the page is drawn again. */
+function keepLineup() {
+  const f = new FormData($('lineupForm'));
+  state.edit.base = f.get('base') || state.edit.base;
+  state.edit.why = f.get('why') || '';
+  state.formError = '';
+}
+
+/** Adds the profile typed to the lineup's form, with its prices where they were given. */
+function addModel() {
+  const f = new FormData($('lineupForm'));
+  const model = String(f.get('add') || '').trim();
+  keepLineup();
+  if (model && !state.edit.models.some((x) => x.model === model)) {
+    const prices = Object.fromEntries(['input', 'output', 'cacheRead', 'cacheWrite'].map((k) => [k, f.get(k)]));
+    state.edit.models.push({ model, ...(Object.values(prices).some(Boolean) ? { prices } : {}) });
+  }
+  render();
 }
 
 /** Sends a form's write, and loads the page again once it is saved. */
@@ -1443,6 +1507,7 @@ function render() {
   }
   let html;
   if (state.view === 'experiment') html = experimentView();
+  else if (state.view === '_models') html = modelsView(d);
   else if (state.view === '_metrics') html = metricsView(d);
   else if (state.view === '_impact') html = impactView(d);
   else html = listView(d);
@@ -1471,7 +1536,7 @@ function wire() {
     if (e.target.closest('a[href]') && (e.metaKey || e.ctrlKey || e.shiftKey)) return;
     const edit = e.target.closest('[data-edit]');
     if (edit) {
-      state.edit = { kind: 'plan', id: edit.dataset.edit === 'plan' ? state.id : null, models: edit.dataset.edit === 'models' };
+      state.edit = { kind: 'plan', id: edit.dataset.edit === 'plan' ? state.id : null };
       state.formError = '';
       render();
       $('planForm')?.scrollIntoView({ block: 'start' });
@@ -1494,6 +1559,26 @@ function wire() {
         render();
         $('planForm')?.scrollIntoView({ block: 'start' });
       }
+      return;
+    }
+    if (e.target.closest('[data-edit-lineup]')) {
+      const { lineup } = state.data;
+      state.edit = {
+        kind: 'lineup', version: lineup.version, base: lineup.base, models: lineup.models.map((x) => ({ model: x.model })),
+      };
+      state.formError = '';
+      render();
+      return;
+    }
+    const drop = e.target.closest('[data-drop-model]');
+    if (drop) {
+      keepLineup();
+      state.edit.models = state.edit.models.filter((x) => x.model !== drop.dataset.dropModel);
+      render();
+      return;
+    }
+    if (e.target.closest('[data-add-model]')) {
+      addModel();
       return;
     }
     const add = e.target.closest('[data-add-metric]');
@@ -1573,9 +1658,27 @@ function wire() {
         metric: Object.fromEntries(['id', 'label', 'num', 'den', 'type', 'better', 'format', 'scale', 'description', 'level'].map((k) => [k, f.get(k)])),
         version: old && state.edit?.id ? old.version : 0,
       });
+    } else if (form.getAttribute('id') === 'lineupForm') {
+      // A profile typed and not added is meant too.
+      addModel();
+      const {
+        version, base, models, why,
+      } = state.edit;
+      save('PUT', 'models', {
+        version, base, models, why,
+      });
     } else if (form.getAttribute('id') === 'eventForm') {
       const f = new FormData(form);
       save('POST', 'events', { at: `${f.get('at')}:00Z`, title: f.get('title'), note: f.get('note') });
+    }
+  });
+  $('body').addEventListener('change', (e) => {
+    if (e.target.getAttribute('id') === 'modelRef') {
+      state.ref = e.target.value;
+      render();
+    } else if (e.target.getAttribute('name') === 'base') {
+      keepLineup();
+      render();
     }
   });
   window.addEventListener('popstate', () => { fromUrl(); state.edit = null; render(); load(); });

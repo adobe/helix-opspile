@@ -46,7 +46,9 @@
    stands), requestTool's other checks (what is requestable, MAX_OPEN, read before the insert and
    not with it), the memory experiment's `memory` (an arm of the thread's key and the clock, and
    where it reads, never a grant), the prompt experiment's arm (`syncPrompt`, first in syncTools:
-   the clock and the thread's key, no read, and it installs no tool a grant gives), MCP servers
+   the clock and the thread's key, no read, and it installs no tool a grant gives), the models'
+   lineup (`syncLineup`, before the grants are read, and its failure stops nothing here:
+   ModelLineups.tla), MCP servers
    (`syncMcp` keeps the catalog on a failed read; `serverWithHeaders` asks for the grant again as it
    connects), and who may grant a personal server and in which turns it is called
    (PersonalServer.tla; `personalGrantProblem` refuses a grant before the UPDATE until the server
@@ -77,7 +79,7 @@
      src/agent/stub.js decideTool f35e00c5
      src/agent/agenttools.js toolGrantsFor 0d7f1199
      src/agent/agenttools.js nextTools 220aa181
-     src/agent/agent.js ThreadAgent.syncTools dea84077
+     src/agent/agent.js ThreadAgent.syncTools dc6face0
 *)
 EXTENDS Naturals, FiniteSets
 

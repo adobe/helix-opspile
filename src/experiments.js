@@ -64,10 +64,9 @@ export const CACHE = {
 /**
  * The agents' model: the deployed Opus (AGENT_MODEL) against Sonnet 5.5 at the same inference
  * profile (global or geo), judged by the cost per accepted draft. Only threads whose agent first
- * starts in the window take part, each pinned to its arm (src/agent/arms.js): no thread changed
- * model at the window's edges. Only where AGENT_MODEL is an Opus model. The pins held until
- * `released`: since then no arm changes a thread's model, nor tags its use, and every thread runs
- * AGENT_MODEL, Opus again (docs/ARCHITECTURE.md, "Thread agents").
+ * starts in the window take part, each pinned to its arm: no thread changed model at the window's
+ * edges. The pins held until `released`. It is over, and here for what it found: the agents'
+ * models are set, and compared, on the Models page since (src/lineups.js).
  */
 export const MODEL = {
   id: 'model',
@@ -82,7 +81,6 @@ export const MODEL = {
     { id: 'sonnet', label: 'Sonnet 5.5', model: 'claude-sonnet-5-5' },
   ],
   default: 'opus',
-  applies: (env) => /(?:^|\.)anthropic\.claude-opus-/.test(String(env?.AGENT_MODEL || '')),
 };
 
 /**
@@ -269,10 +267,6 @@ export const EXPERIMENTS = [
   CACHE, MODEL, DREAM, COMPACT, PLAYBOOKS, MEMORY, PROMPT, WRAPUP, QUIET,
 ];
 
-/** An admin-scheduled model pin is good only during its window, on the same deployment. */
-export const activePin = (env, pin, now) => pin?.experiment && pin.control === env.AGENT_MODEL
-  && now < Date.parse(pin.until);
-
 /** The experiments judged by the drafts and posts of their threads (src/cogs/report.js). */
 export const BY_DRAFTS = new Set(['drafts', 'replies']);
 
@@ -354,19 +348,6 @@ export function cacheRetention(name, now = Date.now()) {
 }
 
 /**
- * The Bedrock model a thread pinned to the model experiment's `arm` (src/agent/arms.js) runs
- * instead of AGENT_MODEL at `now`, or null: the arm's, at AGENT_MODEL's inference profile, global
- * or geo (`global.anthropic.claude-opus-5-5` runs `global.anthropic.claude-sonnet-5-5`, `us.…`
- * runs `us.…`). A pin is only made where AGENT_MODEL was an Opus model (`applies`), and it held
- * whatever AGENT_MODEL was later, until the experiment was `released`: none since.
- */
-export function armModel(env, arm, now = Date.now()) {
-  const def = MODEL.arms.find((a) => a.id === arm);
-  const geo = /^((?:[a-z]{2,6}\.)?anthropic\.)/.exec(String(env?.AGENT_MODEL || ''));
-  return def && def.model && geo && holding(MODEL, now) ? `${geo[1]}${def.model}` : null;
-}
-
-/**
  * Who is in an experiment's arms: the agent `name`, or for one by customer its `org`, for one by
  * channel its `channel` (the channel's id).
  */
@@ -379,9 +360,9 @@ export function unitOf(experiment, { name, org, channel } = {}) {
 
 /**
  * What the agent `name`'s model use is tagged with for COGS now: the arms it is in
- * (`#model=sonnet`), or ''. A pinned experiment's arm is the agent's pin (`pins`, by
- * experiment), whenever it is, until the experiment is `released`; the others' by the window, an
- * experiment by customer's by the agent's customer (`org`; a knowledge-base agent's too), one by
+ * (`#prompt=short`), or ''. The model it is pinned to (`pins.model`, src/agent/arms.js `livePin`:
+ * `{ experiment, arm }`) while its phase lasts; the others' by the window, an experiment by
+ * customer's by the agent's customer (`org`; a knowledge-base agent's too), one by
  * channel's by its thread's channel (`channel`, the id; a knowledge-base agent has none).
  */
 export function armTags(
@@ -393,14 +374,12 @@ export function armTags(
   channel = null,
 ) {
   const pin = pins.model;
-  const tag = activePin(env, pin, now) ? `#${pin.experiment}=${pin.arm}` : '';
-  return tag + EXPERIMENTS.map((x) => {
-    if (!x.pinned) {
-      const unit = unitOf(x, { name, org, channel });
-      return [x, unit ? armOf(x, unit, now, env)?.id : null];
-    }
-    return [x, (holding(x, now) && typeof pins[x.id] === 'string' && pins[x.id]) || null];
-  }).filter(([, arm]) => arm).map(([x, arm]) => `#${x.id}=${arm}`).join('');
+  const tag = pin ? `#${pin.experiment}=${pin.arm}` : '';
+  return tag + EXPERIMENTS.filter((x) => !x.pinned).map((x) => {
+    const unit = unitOf(x, { name, org, channel });
+    return [x, unit ? armOf(x, unit, now, env)?.id : null];
+  }).filter(([, arm]) => arm).map(([x, arm]) => `#${x.id}=${arm}`)
+    .join('');
 }
 
 /** A metric's detail without its arms: the model, as priced. */
