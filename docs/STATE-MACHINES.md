@@ -1030,7 +1030,8 @@ the list only then.
 A **reminder** a person set (`setReminder`, a `sidebar` id and their `person` in the same list) is
 an idle wake-up whose due step is different (`tellReminder`): their message is written to the
 thread's sidebar under the id it kept (looked for first, since an insert of one that is there
-throws and a retry after a failure past the write would never get on), then the agent is told it
+throws and a retry after a failure past the write would never get on; one not written whose person
+may not use the sidebar any more, `maySee`, is dropped unsaid), then the agent is told it
 (`sidebar:<id>`, taken once), then it leaves the list, as the list is then. Cancelling one
 (`cancelReminder`) removes it from the list and cancels its schedule; a run that has read the list
 by then goes on, told once. [Reminder.tla](models/Reminder.tla) models it: told once, and only of a

@@ -11,8 +11,10 @@
  */
 
 import { entryOf } from '../drafts.js';
+import { personById } from '../inboxperson.js';
 import { notifyRoom } from '../notify.js';
 import { awake } from '../quiet.js';
+import { maySee } from '../shares.js';
 import { addSidebarMessage, sidebarId } from '../sidebar.js';
 import { agentEnabled } from './enabled.js';
 import { orLater } from './later.js';
@@ -262,13 +264,24 @@ export function reminderText(w) {
  * answers as it does any, so the answer is shown to them. Not held back by the quiet experiment:
  * they asked for it. Written once (`sidebar` is its id, kept from when it was set): one that a
  * failure after the write finds again is told, not written twice. It leaves the list once told.
+ *
+ * Whether they may still use the sidebar is asked again before the write (`maySee`, as when they
+ * set it): not so any more, it is dropped unsaid. Never after it, as having talked in the sidebar
+ * lets them see it. A lookup that fails throws, so it is asked again, not dropped.
  */
 async function tellReminder(agent, t, w, drop) {
   const { env } = agent;
   const text = reminderText(w);
   const written = await env.DB.prepare('SELECT 1 AS found FROM sidebar_messages WHERE id = ?')
     .bind(w.sidebar).first();
+  let entry = null;
   if (!written) {
+    const [me, place] = await Promise.all([personById(env, w.person), entryOf(env, t.key)]);
+    if (!me || !place || !await maySee(env, me)(place.teams, place)) {
+      await drop();
+      return { result: 'skip', reason: 'no access' };
+    }
+    entry = place;
     await addSidebarMessage(env, t.key, {
       id: w.sidebar, person: w.person, name: w.name, text,
     });
@@ -278,7 +291,7 @@ async function tellReminder(agent, t, w, drop) {
     throw new Error(res.error);
   }
   await drop();
-  const entry = await entryOf(env, t.key).catch(() => null);
+  entry = entry || await entryOf(env, t.key).catch(() => null);
   if (entry) {
     await notifyRoom(env, entry.teams, { type: 'sidebar', thread: entry.key });
   }

@@ -378,6 +378,45 @@ describe('reminders a person sets in a thread', () => {
     assert.equal(agent.schedules.length, 0);
   });
 
+  it('is dropped, unsaid, once its person may not use the sidebar any more', async () => {
+    const agent = remindingAgent();
+    await remind(agent, ADA, '1h');
+    await remind(agent, BEA, '1h');
+    const { sqlite } = agent.env.DB;
+    // Ada is on no team now and not Adobe's: she signs in still, but nothing shows her the thread.
+    agent.env.SIGNIN_DOMAINS = 'staff.example';
+    sqlite.prepare('DELETE FROM team_members WHERE person = ?').run(ADA.id);
+    sqlite.prepare('UPDATE people SET staff = 0 WHERE id = ?').run(ADA.id);
+    assert.deepEqual(await quiet(() => wakeupDue(agent, due(agent).payload)), { result: 'skip', reason: 'no access' });
+    assert.equal(agent.submitted.length, 0);
+    assert.equal((await sidebarFor(agent.env, [THREAD])).length, 0);
+    assert.equal((await listReminders(agent, { person: ADA.id })).length, 0);
+
+    // Bea's is told: hers was never in question.
+    assert.equal((await quiet(() => wakeupDue(agent, due(agent, 1).payload))).result, 'told');
+    assert.deepEqual((await sidebarFor(agent.env, [THREAD])).map((m) => m.by.name), ['Bea']);
+  });
+
+  it('waits, not dropped, when it cannot be told whether its person may use the sidebar', async () => {
+    const agent = remindingAgent();
+    await remind(agent, ADA, '1h');
+    const { DB } = agent.env;
+    agent.env.DB = {
+      prepare(sql) {
+        if (/FROM people p LEFT JOIN team_members/.test(sql)) {
+          throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+        }
+        return DB.prepare(sql);
+      },
+      batch: (list) => DB.batch(list),
+    };
+    assert.equal((await quiet(() => wakeupDue(agent, due(agent).payload))).result, 'later');
+    assert.equal((await listReminders(agent, { person: ADA.id })).length, 1);
+    agent.env.DB = DB;
+    assert.equal((await quiet(() => wakeupDue(agent, agent.schedules.at(-1).payload))).result, 'told');
+    assert.equal((await sidebarFor(agent.env, [THREAD])).length, 1);
+  });
+
   it('is dropped, unsaid, once the agent is turned off', async () => {
     const agent = remindingAgent();
     await remind(agent, ADA, '1h');

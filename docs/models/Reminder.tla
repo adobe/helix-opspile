@@ -15,6 +15,8 @@
      Target    agent.target and agentEnabled: D1 reads
      Check     SELECT FROM sidebar_messages WHERE id = <the reminder's `sidebar`>: whether an
                earlier run wrote the message (CheckFirst; without it the insert is blind)
+               Not written, it asks whether the person may still use the sidebar (personById,
+               entryOf, maySee: D1 reads, part of this step); one that fails throws (Fail)
      Write     addSidebarMessage: INSERT of the person's message under the id kept from when the
                reminder was set. The id is its primary key: an insert of one that is there throws
      Submit    talk, harness.submit(operationId sidebar:<id>); a known id is dropped (Dedup)
@@ -28,7 +30,8 @@
                finds the list without the reminder
      Restart   the object restarts between two steps: a callback half way runs again (Fire)
    Timing: none is modelled. Left out: a post that moves the reminder's mark (Wakeup.tla), the
-   agent turned off since (dropped unsaid), the agent's answer (the sidebar's, once per message:
+   agent turned off since, or a person who may not use the sidebar any more (both dropped unsaid,
+   before anything is written), the agent's answer (the sidebar's, once per message:
    docs/STATE-MACHINES.md, "Sidebar"), the room's notification (best effort), and an overload that
    outlasts every time `orLater` arms a callback again (an hour).
 
@@ -41,7 +44,7 @@
      src/agent/wakeups.js listOf c3e14dfe
      src/agent/wakeups.js setReminder 28ea91b1
      src/agent/wakeups.js cancelReminder 6f2bce35
-     src/agent/wakeups.js tellReminder 71a44c2f
+     src/agent/wakeups.js tellReminder de724d3e
      src/agent/wakeups.js tellDue f91dbcca
      src/agent/wakeups.js wakeupDue 8ff5bd2b
      src/sidebar.js addSidebarMessage 7f591f28

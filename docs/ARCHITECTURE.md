@@ -4907,9 +4907,10 @@ nobody has posted in this thread for 2d. …", with their note), under the id ke
 set, and the agent is told it as any sidebar message (`talk`, `src/agent/sidebar.js`): it looks at
 the thread as it is and answers there, which reaches them, with the purple badge. Nothing goes to
 the channel. It is not held back by a quiet channel (they asked for it); an agent turned off since
-drops it unsaid. Only the person's own are listed (`GET /api/agent/remind`) and cancelled
-(`POST /api/agent/remind/cancel`); it is cancelled for good only if that comes before the object
-has read the list: one being told meanwhile is told. Who may use the sidebar may set one
+drops it unsaid, and so does one whose person may not use the thread's sidebar any more (asked again
+before their message is written). Only the person's own are listed (`GET /api/agent/remind`) and
+cancelled (`POST /api/agent/remind/cancel`); it is cancelled for good only if that comes before the
+object has read the list: one being told meanwhile is told. Who may use the sidebar may set one
 (`maySee`), and not while viewing as someone else.
 
 **Watching what the thread waits on.** A thread often waits on something elsewhere: a vendor's
