@@ -20,8 +20,9 @@ import { changeFollow, followState } from './following.js';
 import { kbAdmin } from './kbadmin.js';
 import { personInKb } from './kbpeople.js';
 import {
-  agentStatus, decideBash, decideTool, mayEndBrowser, releaseMessage, sawSidebar, seedAgent,
-  staffLease, talkToAgent, tellDiscarded,
+  agentStatus, cancelThreadReminder, decideBash, decideTool, mayEndBrowser, releaseMessage,
+  sawSidebar, seedAgent, setThreadReminder, staffLease, talkToAgent, tellDiscarded,
+  threadReminders,
 } from './agent/stub.js';
 import { agentEnabled } from './agent/enabled.js';
 import { keptTurn } from './agent/kept.js';
@@ -1924,6 +1925,18 @@ async function route(request, env, url, {
   if (url.pathname === '/api/agent/sidebar' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     return talkToAgent(env, me, body, seeing);
+  }
+  // Remind me if nobody posts for a while: the thread's agent keeps it (src/agent/wakeups.js).
+  if (url.pathname === '/api/agent/remind' && request.method === 'GET') {
+    return threadReminders(env, me, url.searchParams.get('thread'), seeing);
+  }
+  if (url.pathname === '/api/agent/remind' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return setThreadReminder(env, me, body, seeing);
+  }
+  if (url.pathname === '/api/agent/remind/cancel' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    return cancelThreadReminder(env, me, body, seeing);
   }
   if (url.pathname === '/api/agent/sidebar/seen' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));

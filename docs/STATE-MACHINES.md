@@ -1027,6 +1027,15 @@ the old mark skipping. An agent turned off since drops it unsaid. At most five w
 [Wakeup.tla](models/Wakeup.tla) models it, a rearm during delivery too: told once, and gone from
 the list only then.
 
+A **reminder** a person set (`setReminder`, a `sidebar` id and their `person` in the same list) is
+an idle wake-up whose due step is different (`tellReminder`): their message is written to the
+thread's sidebar under the id it kept (looked for first, since an insert of one that is there
+throws and a retry after a failure past the write would never get on), then the agent is told it
+(`sidebar:<id>`, taken once), then it leaves the list, as the list is then. Cancelling one
+(`cancelReminder`) removes it from the list and cancels its schedule; a run that has read the list
+by then goes on, told once. [Reminder.tla](models/Reminder.tla) models it: told once, and only of a
+message the sidebar has; once no callback is left it was cancelled, or told and gone.
+
 **Agent watch.** set → told (again and again) → unwatched or ran out (`agent_watches`, migration
 0104, `src/agent/watches.js`, `src/watches.js`). `seen` is the watermark: the latest message's time
 of a watched thread, a GitHub item's `updated_at`. An update moves it first, and only from the value

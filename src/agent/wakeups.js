@@ -10,10 +10,14 @@
  * governing permissions and limitations under the License.
  */
 
+import { entryOf } from '../drafts.js';
+import { notifyRoom } from '../notify.js';
+import { awake } from '../quiet.js';
+import { addSidebarMessage, sidebarId } from '../sidebar.js';
 import { agentEnabled } from './enabled.js';
 import { orLater } from './later.js';
 import { modelProblem } from './model.js';
-import { awake } from '../quiet.js';
+import { talk } from './sidebar.js';
 
 /**
  * The wake-ups a thread agent sets itself (`wakeup_after`, `wakeup_after_idle`): a message to
@@ -26,10 +30,19 @@ import { awake } from '../quiet.js';
  * `syncTools`, `syncMcp` and `harness`); these functions are its `setWakeup`, `wakeupDue` and
  * what delivery calls, kept here so they run in Node tests. The ones waiting are `wakeups` in
  * its storage: `[{ id, kind, message, set, due, seconds?, mark?, schedule }]`.
+ *
+ * A person sets one too (`setReminder`: "remind me if nobody posts here for 2d"), an `idle` one
+ * with `person` and `name` and the id of the sidebar message it will be (`sidebar`). Once due, that
+ * message is written to the thread's sidebar as theirs and the agent is told it, as it is any
+ * sidebar message, so its answer reaches them there. These are not the agent's: it neither sees
+ * nor counts them in its MAX_WAKEUPS.
  */
 
 export const MAX_WAKEUPS = 5;
 export const MAX_WAKEUP_MESSAGE = 1000;
+/** Reminders one person may have waiting in one thread, and the length of their note. */
+export const MAX_REMINDERS = 3;
+export const MAX_REMINDER_NOTE = 500;
 const MINUTE = 60;
 export const MIN_WAKEUP_SECONDS = MINUTE;
 export const MAX_WAKEUP_SECONDS = 7 * 24 * 60 * MINUTE;
@@ -106,7 +119,8 @@ export async function setWakeup(agent, kind, args, now = new Date()) {
   if (after.error) {
     return { error: `${after.error}. Nothing was set.` };
   }
-  const others = await listOf(agent);
+  const all = await listOf(agent);
+  const others = all.filter((w) => !w.person);
   if (others.length >= MAX_WAKEUPS) {
     return {
       error: `${MAX_WAKEUPS} of your wake-ups are waiting already, so nothing was set:\n${others.map(wakeupLine).join('\n')}`,
@@ -124,11 +138,79 @@ export async function setWakeup(agent, kind, args, now = new Date()) {
   } else {
     wakeup.schedule = (await agent.schedule(new Date(due), 'wakeupDue', { id })).id;
   }
-  await save(agent, [...others, wakeup]);
+  await save(agent, [...all, wakeup]);
   console.log(JSON.stringify({
     route: 'agent', wakeup: 'set', kind, seconds: after.seconds, team: t.team,
   }));
   return { wakeup, others };
+}
+
+/** A reminder as the inbox shows it: when it is set, due unless a post comes, and its note. */
+const reminderOf = (w) => ({
+  id: w.id, seconds: w.seconds, set: w.set, due: w.due, note: w.message,
+});
+
+/**
+ * A reminder of `person` (`name`), the one signed in: `after` (a duration, 30m, 4h, 2d) without a
+ * post in the thread, counted again from every post. Its `note` is kept for the message it
+ * becomes. Resolves to `{ reminder }` (see `reminderOf`) or `{ error }`.
+ */
+export async function setReminder(agent, {
+  person, name, after, note,
+}, now = new Date()) {
+  const t = await agent.target();
+  if (!t.key) {
+    return { error: 'This thread has no agent to remind you.' };
+  }
+  const text = String(note || '').trim();
+  if (text.length > MAX_REMINDER_NOTE) {
+    return { error: `The note is ${text.length} characters; at most ${MAX_REMINDER_NOTE}.` };
+  }
+  const span = parseAfter(after, now);
+  if (span.error) {
+    return { error: span.error };
+  }
+  const all = await listOf(agent);
+  if (all.filter((w) => w.person === person).length >= MAX_REMINDERS) {
+    return { error: `You have ${MAX_REMINDERS} reminders waiting in this thread: cancel one first.` };
+  }
+  const id = crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+  const mark = (await agent.ctx.storage.get('mark')) || null;
+  const w = {
+    id,
+    kind: 'idle',
+    message: text,
+    set: now.toISOString(),
+    due: new Date(now.getTime() + span.seconds * 1000).toISOString(),
+    seconds: span.seconds,
+    mark,
+    person,
+    name: name || 'staff',
+    sidebar: sidebarId(),
+  };
+  w.schedule = (await agent.schedule(span.seconds, 'wakeupDue', { id, mark })).id;
+  await save(agent, [...all, w]);
+  console.log(JSON.stringify({
+    route: 'agent', reminder: 'set', seconds: span.seconds, team: t.team,
+  }));
+  return { reminder: reminderOf(w) };
+}
+
+/** `person`'s reminders waiting in this thread, soonest first. */
+export async function listReminders(agent, { person }) {
+  return (await listOf(agent)).filter((w) => w.person === person)
+    .sort((a, b) => a.due.localeCompare(b.due)).map(reminderOf);
+}
+
+/** Cancels `person`'s reminder `id`: nobody else's. `{ ok }`, or `{ error }` where it is gone. */
+export async function cancelReminder(agent, { id, person }) {
+  const w = (await listOf(agent)).find((x) => x.id === id && x.person === person);
+  if (!w) {
+    return { error: 'That reminder is not waiting any more.' };
+  }
+  await agent.cancelSchedule(w.schedule).catch(() => false);
+  await save(agent, (await listOf(agent)).filter((x) => x.id !== w.id));
+  return { ok: true };
 }
 
 /**
@@ -168,6 +250,42 @@ export function wakeupText(w) {
     + ' say so in your note.';
 }
 
+/** What the person's reminder says in the sidebar, as their message. */
+export function reminderText(w) {
+  return `Reminder I asked for: nobody has posted in this thread for ${spanText(w.seconds)}.`
+    + `${w.message ? ` My note: ${w.message}` : ''}\n\nWhere does it stand, and what should a`
+    + ' follow-up say? Draft it if it fits.';
+}
+
+/**
+ * A person's reminder is due: it becomes their message in the thread's sidebar, which the agent
+ * answers as it does any, so the answer is shown to them. Not held back by the quiet experiment:
+ * they asked for it. Written once (`sidebar` is its id, kept from when it was set): one that a
+ * failure after the write finds again is told, not written twice. It leaves the list once told.
+ */
+async function tellReminder(agent, t, w, drop) {
+  const { env } = agent;
+  const text = reminderText(w);
+  const written = await env.DB.prepare('SELECT 1 AS found FROM sidebar_messages WHERE id = ?')
+    .bind(w.sidebar).first();
+  if (!written) {
+    await addSidebarMessage(env, t.key, {
+      id: w.sidebar, person: w.person, name: w.name, text,
+    });
+  }
+  const res = await talk(agent, { id: w.sidebar, by: w.name, text });
+  if (res.error) {
+    throw new Error(res.error);
+  }
+  await drop();
+  const entry = await entryOf(env, t.key).catch(() => null);
+  if (entry) {
+    await notifyRoom(env, entry.teams, { type: 'sidebar', thread: entry.key });
+  }
+  console.log(JSON.stringify({ route: 'agent', reminder: 'due', team: t.team }));
+  return { result: 'told' };
+}
+
 /** wakeupDue, once: it may throw. */
 async function tellDue(agent, payload) {
   const list = await listOf(agent);
@@ -182,6 +300,9 @@ async function tellDue(agent, payload) {
   if (!t.key || modelProblem(env) || !await agentEnabled(env, t.channelId, t.team)) {
     await drop();
     return { result: 'skip', reason: 'no agent' };
+  }
+  if (w.sidebar) {
+    return tellReminder(agent, t, w, drop);
   }
   // Resting in a quiet channel (src/quiet.js): it is dropped, as one of an agent turned off.
   if (!await awake(agent, t, 'wakeup')) {

@@ -3895,6 +3895,47 @@ async function api(req, res, url) {
     broadcast(entry.row.team, { type: 'sidebar', thread: key });
     return json(res, { released: w.released, message }, 202);
   }
+  if (url.pathname === '/api/agent/remind' || url.pathname === '/api/agent/remind/cancel') {
+    // As src/agent/stub.js: the reminders of the signed-in person, which the thread's agent keeps.
+    const body = req.method === 'GET' ? { thread: url.searchParams.get('thread') } : await readJson(req);
+    const entry = store.threads.get(body.thread);
+    if (!entry || !maySee(entry)) {
+      return json(res, { error: 'not found' }, 404);
+    }
+    if (agentTurn(entry) === undefined) {
+      return json(res, { error: 'this thread has no agent' }, 409);
+    }
+    const list = store.reminders.get(body.thread) || [];
+    if (req.method === 'GET') {
+      return json(res, { reminders: list });
+    }
+    if (url.pathname.endsWith('/cancel')) {
+      if (!list.some((r) => r.id === body.id)) {
+        return json(res, { error: 'That reminder is not waiting any more.' }, 404);
+      }
+      store.reminders.set(body.thread, list.filter((r) => r.id !== body.id));
+      res.writeHead(204).end();
+      return true;
+    }
+    const span = /^(\d{1,5})(m|h|d)$/.exec(String(body.after || ''));
+    const seconds = span ? Number(span[1]) * { m: 60, h: 3600, d: 86400 }[span[2]] : 0;
+    if (seconds < 60 || seconds > 7 * 86400) {
+      return json(res, { error: 'give `after` as a duration (30m, 4h, 2d), at most 7 days' }, 400);
+    }
+    if (list.length >= 3) {
+      return json(res, { error: 'You have 3 reminders waiting in this thread: cancel one first.' }, 400);
+    }
+    const at = Date.now();
+    const reminder = {
+      id: `r${at}`,
+      seconds,
+      set: new Date(at).toISOString(),
+      due: new Date(at + seconds * 1000).toISOString(),
+      note: String(body.note || '').trim(),
+    };
+    store.reminders.set(body.thread, [...list, reminder]);
+    return json(res, { reminder }, 201);
+  }
   if (url.pathname === '/api/agent/sidebar/seen' && req.method === 'POST') {
     // As src/agent/stub.js sawSidebar: only the viewer's own answers, once.
     const { thread: key, ids } = await readJson(req);

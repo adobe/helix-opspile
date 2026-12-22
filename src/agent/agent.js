@@ -48,7 +48,9 @@ import { answered } from './question.js';
 import {
   dream, dreamOf, dreamsOf, dreamState, pinOf,
 } from './dream.js';
-import { setWakeup, wakeupDue } from './wakeups.js';
+import {
+  cancelReminder, listReminders, setReminder, setWakeup, wakeupDue,
+} from './wakeups.js';
 import { removeWatch, setWatch, watchUpdate } from './watches.js';
 import { relatedUpdate } from './related.js';
 import { hunchUpdate, toldByAgent } from './hunch.js';
@@ -978,6 +980,21 @@ export class ThreadAgent extends Agent {
   async wakeupDue(payload) {
     this.meterModel();
     return wakeupDue(this, payload);
+  }
+
+  /** A person's reminder: wake them if nobody posts for a while (src/agent/wakeups.js). */
+  async remind(args) {
+    return setReminder(this, args);
+  }
+
+  /** The reminders a person has waiting in this thread (src/agent/wakeups.js). */
+  async reminders(args) {
+    return listReminders(this, args);
+  }
+
+  /** Cancels a person's reminder (src/agent/wakeups.js). */
+  async cancelReminder(args) {
+    return cancelReminder(this, args);
   }
 
   /** Something the agent watches changed (src/agent/watches.js). */

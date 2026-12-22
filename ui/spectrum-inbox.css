@@ -521,6 +521,12 @@ kbd { line-height: normal; padding: 0 var(--spectrum-spacing-75); }
 .ph .hmi.hunch-update .fld span { white-space: normal; }
 .ph .hmi.hunch-update textarea { width: 100%; box-sizing: border-box; padding: var(--spectrum-spacing-75); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-400); border-radius: var(--spectrum-corner-radius-100); font: inherit; color: inherit; background: var(--spectrum-gray-50); resize: vertical; }
 .ph .hmi.hunch-update button { align-self: flex-end; }
+/* The Remind me dropdown (ui/inbox.js remindMenu): the durations in a row, then a note for the agent. */
+.ph .hm[data-hm="remind"] .hmpop { max-width: min(calc(var(--spectrum-spacing-100) * 38), calc(100vw - var(--spectrum-spacing-500))); }
+.ph .hmi.remind-acts { justify-content: flex-start; flex-wrap: wrap; gap: var(--spectrum-spacing-200); }
+.ph .hmi.remind-note { flex-direction: column; align-items: stretch; gap: var(--spectrum-spacing-75); }
+.ph .hmi.remind-note .fld span { white-space: normal; }
+.ph .hmi.remind-note input { width: 100%; box-sizing: border-box; padding: var(--spectrum-spacing-75); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-400); border-radius: var(--spectrum-corner-radius-100); font: inherit; color: inherit; background: var(--spectrum-gray-50); }
 /* A row's tag of the same: "About Acme", "With Agency". */
 .t .lkd { flex: none; max-width: 30%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 var(--spectrum-spacing-75); }
 .experts { position: relative; display: flex; align-items: stretch; min-width: 0; max-width: 100%; }

@@ -1368,6 +1368,8 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
   const browserRequests = new Map();
   // thread -> what the team said to its agent in the sidebar, and its answers (src/sidebar.js)
   const sidebars = new Map();
+  // thread -> the reminders you set in it (POST /api/agent/remind, src/agent/wakeups.js)
+  const reminders = new Map();
   // How src/sources.js would show the fixtures' sources: a frame, Markdown; any other, not at all.
   const sourceViews = new Map([
     ['https://docs.example.com/purge', { view: 'frame', url: '/__dev/source-page' }],
@@ -1591,7 +1593,7 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
    */
   function seed({
     ch, messages, reads = {}, label, facts: threadFacts = [], mentioned = [], draft, bash = [],
-    sidebar = [], tools = [], browser = [], imported = false,
+    sidebar = [], tools = [], browser = [], imported = false, reminders: waiting = [],
   }) {
     const ids = messages.map(([, ago]) => newId(ch.source, now - ago * MIN));
     const rootId = ids[0];
@@ -1695,6 +1697,16 @@ export function createStore(now = Date.now(), { big = false, admin = false } = {
         created_at: at,
         updated_at: at,
       });
+    }
+    // `reminders`: yours waiting in it, `[after, minutes ago it was set, note]`.
+    if (waiting.length) {
+      reminders.set(key, waiting.map(([after, ago, note = ''], i) => {
+        const seconds = after.endsWith('d') ? Number.parseInt(after, 10) * 86400 : Number.parseInt(after, 10) * 3600;
+        const set = new Date(now - ago * MIN).toISOString();
+        return {
+          id: `r${i}`, seconds, set, due: new Date(now - ago * MIN + seconds * 1000).toISOString(), note,
+        };
+      }));
     }
     if (sidebar.length) {
       let asked = null;
@@ -2509,6 +2521,9 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
       ['priya', 500, 'Sure. Which branch should it build from?'],
     ],
     reads: { priya: 500, dana: 'latest' },
+    // Priya asked which branch to build from, and Sam has not answered: Dana asked to be reminded
+    // if nobody posts for a day (the header's Remind me).
+    reminders: [['1d', 10, 'Ask Sam for the branch name.']],
     // Dana asked the agent in the sidebar and went on to another thread before it answered: read,
     // but its answer to her waits, so the row has the purple badge until she opens it.
     sidebar: [
@@ -3585,6 +3600,7 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     toolRequests,
     browserRequests,
     sidebars,
+    reminders,
     sourceViews,
     sourcePage,
     uploads,

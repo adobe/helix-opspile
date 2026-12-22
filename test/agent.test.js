@@ -39,8 +39,8 @@ import { setAgent, setTeamDefault } from '../src/agent/enabled.js';
 import { agentEnv } from '../src/agent/agentenv.js';
 import { toolsFor } from '../src/agent/agenttools.js';
 import {
-  agentStatus, decideBash, decideTool, pokeAgent, sawSidebar, seedAgent, talkToAgent,
-  tellDiscarded,
+  agentStatus, cancelThreadReminder, decideBash, decideTool, pokeAgent, sawSidebar, seedAgent,
+  setThreadReminder, talkToAgent, tellDiscarded, threadReminders,
 } from '../src/agent/stub.js';
 import { maySee, mayWork } from '../src/shares.js';
 import { keepSidebarAnswer } from '../src/sidebar.js';
@@ -451,6 +451,59 @@ describe('thread agents', () => {
     assert.deepEqual(notified, [['helix', { type: 'sidebar-seen', thread: THREAD, person: me.id }]]);
     assert.equal(await listed(), undefined);
     assert.equal((await inboxThread(e, me, THREAD)).sidebar[1].unseen, false);
+  });
+
+  it('remind a person, by the thread\'s agent, who may see the thread and has the agent on', async () => {
+    const e = env({ AI: clef });
+    await quiet(() => ingest(e, MESSAGES.slice(0, 1)));
+    const calls = [];
+    e.AGENTS = {
+      idFromName: (name) => ({ name }),
+      get: (id) => ({
+        async __unsafe_ensureInitialized() {
+          return true;
+        },
+        async remind(args) {
+          calls.push(['remind', id.name, args]);
+          return args.after === 'soon' ? { error: 'give `after` as a duration (30m, 4h, 2d)' } : { reminder: { id: 'r1' } };
+        },
+        async reminders(args) {
+          calls.push(['reminders', id.name, args]);
+          return [{ id: 'r1' }];
+        },
+        async cancelReminder(args) {
+          calls.push(['cancel', id.name, args]);
+          return args.id === 'r1' ? { ok: true } : { error: 'That reminder is not waiting any more.' };
+        },
+      }),
+    };
+    const me = { id: 7, name: 'Ada Staff', email: 'ada@staff.example' };
+    const inTeam = (t) => [].concat(t).includes('helix');
+    let res = await setThreadReminder(e, me, { thread: THREAD, after: '2d', note: 'HAR file' }, inTeam);
+    assert.equal(res.status, 201);
+    assert.deepEqual(await res.json(), { reminder: { id: 'r1' } });
+    assert.deepEqual(calls, [['remind', THREAD, {
+      person: 7, name: 'Ada Staff', after: '2d', note: 'HAR file',
+    }]]);
+    assert.equal((await setThreadReminder(e, me, { thread: THREAD, after: 'soon' }, inTeam)).status, 400);
+    res = await threadReminders(e, me, THREAD, inTeam);
+    assert.deepEqual(await res.json(), { reminders: [{ id: 'r1' }] });
+    assert.deepEqual(calls.at(-1), ['reminders', THREAD, { person: 7 }]);
+    assert.equal((await cancelThreadReminder(e, me, { thread: THREAD, id: 'r1' }, inTeam)).status, 204);
+    assert.equal((await cancelThreadReminder(e, me, { thread: THREAD, id: 'r2' }, inTeam)).status, 404);
+
+    // Not for a thread that is not theirs to see, or has no agent; not as someone else.
+    calls.length = 0;
+    const off = { ...e, AGENT_CHANNELS: '' };
+    const asked = { thread: THREAD, after: '2d' };
+    assert.equal((await setThreadReminder(e, me, asked, () => false)).status, 404);
+    assert.equal((await threadReminders(e, me, THREAD, () => false)).status, 404);
+    assert.equal((await setThreadReminder(off, me, asked, inTeam)).status, 409);
+    assert.equal((await threadReminders(off, me, THREAD, inTeam)).status, 409);
+    const viewing = { ...me, readonly: true };
+    assert.equal((await setThreadReminder(e, viewing, asked, inTeam)).status, 403);
+    assert.equal((await cancelThreadReminder(e, viewing, { thread: THREAD, id: 'r1' }, inTeam)).status, 403);
+    assert.deepEqual(calls, []);
   });
 
   it('let every colleague see a thread of another team\'s, and who talked in its sidebar go on', async () => {

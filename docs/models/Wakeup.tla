@@ -31,6 +31,8 @@
                action). The schedule `orLater` armed is not the stored one, and is not cancelled;
                a callback running from the cancelled one is not run again after a restart
      Restart   the object restarts between two steps: a callback half way runs again (Fire)
+   A reminder a person set (`setReminder`, with `sidebar` in the list) is told differently once
+   Target is past, as their sidebar message: [Reminder.tla](Reminder.tla).
    Timing: none is modelled. Left out: an agent turned off since, or resting in a quiet channel (both dropped
    unsaid), the other
    wake-up's own schedule, more than one rearm, and an overload that outlasts every time
@@ -43,9 +45,9 @@
    Code (compared with this model; `npm run models -- --stamp Wakeup` after comparing):
      src/agent/wakeups.js listOf c3e14dfe
      src/agent/wakeups.js save 512e9c58
-     src/agent/wakeups.js setWakeup 35c9b6de
+     src/agent/wakeups.js setWakeup 0a389735
      src/agent/wakeups.js rearmIdle a69cb9a2
-     src/agent/wakeups.js tellDue cd2649f3
+     src/agent/wakeups.js tellDue f91dbcca
      src/agent/wakeups.js wakeupDue 8ff5bd2b
      src/agent/later.js orLater 2b01ab80
 *)
