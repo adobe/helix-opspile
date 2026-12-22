@@ -27,6 +27,7 @@ import { quoteMarkdown } from '../src/markdown.js';
 import { previewOf, titleOf } from '../src/threads.js';
 import { personName } from '../src/searchnames.js';
 import { SOURCE_KINDS } from '../src/signalkinds.js';
+import { reminderText } from '../src/agent/wakeups.js';
 
 /** A verified domain was added after these two empty reservations had already been made. */
 export const EMPTY_RESERVATIONS = [
@@ -2532,6 +2533,25 @@ for (const t of threads.filter((x) => x.customer === 'globex')) {
     ],
     label: {
       kind: 'request', next_actor: 'us', urgency: 0.8, resolved_p: 0.1,
+    },
+  });
+
+  // Nobody posted for the two days Dana asked to be reminded after: her reminder came due, as her
+  // message in the sidebar (src/agent/wakeups.js `reminderText`), and the agent answered it there.
+  seed({
+    ch: CHANNELS.aemAcme,
+    messages: [
+      ['sam', 2990, 'Images on our campaign pages load slowly since Friday. What do you need from us to look into it?'],
+      ['dana', 2940, 'A HAR file of one slow page load, please, and the page\'s address.'],
+      ['sam', 2890, 'Will do, I\'ll ask our web team to record one.'],
+    ],
+    reads: { dana: 'latest' },
+    sidebar: [
+      ['dana', 10, reminderText({ seconds: 2 * 86400, message: 'Ask for the HAR file.' })],
+      ['agent', 9, 'It waits on Acme: Sam said two days ago that their web team would record the HAR file, and neither the file nor the page\'s address has come since. We owe them nothing until then.\n\nA follow-up could say:\n\n> Hi Sam, did your web team get to record the HAR file? The address of one slow page would already help us start.\n\nNothing went to the channel.', { unseen: true }],
+    ],
+    label: {
+      kind: 'request', next_actor: 'customer', urgency: 0.4, resolved_p: 0.1, topics: ['images'],
     },
   });
 
