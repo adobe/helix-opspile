@@ -15,8 +15,10 @@ import assert from 'node:assert/strict';
 import { armIdle } from '../src/agent/delivery.js';
 import { opspileExtension } from '../src/agent/tools.js';
 import {
-  MAX_WAKEUPS, parseAfter, setWakeup, spanText, wakeupDue,
+  cancelReminder, listReminders, MAX_REMINDERS, MAX_WAKEUPS, parseAfter, setReminder, setWakeup,
+  spanText, wakeupDue,
 } from '../src/agent/wakeups.js';
+import { sidebarFor, sidebarOf } from '../src/sidebar.js';
 import { d1 } from './d1.js';
 import { quiet } from './fakes.js';
 
@@ -265,5 +267,162 @@ describe('wake-ups an agent sets itself', () => {
 
     const filer = opspileExtension({ ...ctx, hasThread: false });
     assert.equal(filer.tools.some((t) => t.name.startsWith('wakeup_')), false);
+  });
+});
+
+describe('reminders a person sets in a thread', () => {
+  const ADA = { id: 1, email: 'ada@staff.example', name: 'Ada' };
+  const BEA = { id: 2, email: 'bea@staff.example', name: 'Bea' };
+
+  /** The agent of THREAD, with the thread in D1 as the inbox has it. */
+  function remindingAgent() {
+    const DB = d1({
+      people: [ADA, BEA].map((p) => ({ ...p, staff: 1, teams: ['helix'] })),
+      teams: [{ slug: 'helix', name: 'Helix' }],
+    });
+    DB.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team,
+        kind, channel_name, path, any_at, updated_at)
+      VALUES (?, 'slack', 'E1', 'C1', '1792584000.000100', 'acme', 'helix', 'channel', 'aem-acme',
+        'channels/x/', ?, ?)`).run(THREAD, NOW.toISOString(), NOW.toISOString());
+    const agent = fakeAgent();
+    agent.env.DB = DB;
+    agent.name = THREAD;
+    return agent;
+  }
+  const remind = (agent, who, after = '2d', note = '') => quiet(() => setReminder(agent, {
+    person: who.id, name: who.name, after, note,
+  }, NOW));
+  const due = (agent, i = 0) => agent.schedules.filter((s) => s.name === 'wakeupDue')[i];
+
+  it('is counted from every post, and when it is due becomes their sidebar message', async () => {
+    const agent = remindingAgent();
+    agent.kept.set('mark', 'm1');
+    const { reminder } = await remind(agent, ADA, '2d', 'Ask for the HAR file.');
+    assert.equal(reminder.due, '2026-10-23T10:00:00.000Z');
+    assert.deepEqual(await listReminders(agent, { person: ADA.id }), [reminder]);
+    assert.deepEqual(await listReminders(agent, { person: BEA.id }), []);
+
+    // A post: it counts from there again, as an idle wake-up of the agent's does.
+    await armIdle(agent, 'm2');
+    assert.equal((await wakeupDue(agent, due(agent).payload)).result, 'skip');
+    assert.equal(agent.submitted.length, 0);
+
+    assert.equal((await quiet(() => wakeupDue(agent, due(agent, 1).payload))).result, 'told');
+    const [input, options] = agent.submitted[0];
+    const id = sidebarOf(input);
+    assert.match(id, /^sb_/);
+    assert.match(input, /^Sidebar message sb_\S+ from Ada /);
+    assert.match(input, /nobody has posted in this thread for 2d\. My note: Ask for the HAR file\./);
+    assert.deepEqual(options, { operationId: `sidebar:${id}`, whenBusy: 'followUp' });
+    const said = await sidebarFor(agent.env, [THREAD]);
+    assert.deepEqual(said.map((m) => [m.id, m.role, m.by.name]), [[id, 'person', 'Ada']]);
+    assert.equal(agent.kept.has('wakeups'), false);
+    assert.equal((await wakeupDue(agent, due(agent, 1).payload)).result, 'skip');
+  });
+
+  it('is written once, and told again, when a failure came after it was written', async () => {
+    const agent = remindingAgent();
+    await remind(agent, ADA, '4h');
+    const { submit } = agent.harness;
+    agent.harness.submit = async () => {
+      agent.harness.submit = submit;
+      throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+    };
+    const first = await quiet(() => wakeupDue(agent, due(agent).payload));
+    assert.equal(first.result, 'later');
+    assert.equal(agent.kept.get('wakeups').length, 1);
+    assert.equal((await sidebarFor(agent.env, [THREAD])).length, 1);
+
+    const later = agent.schedules.at(-1);
+    assert.equal((await quiet(() => wakeupDue(agent, later.payload))).result, 'told');
+    assert.equal((await sidebarFor(agent.env, [THREAD])).length, 1);
+    assert.equal(agent.kept.has('wakeups'), false);
+  });
+
+  it('is its owner\'s alone to list and cancel, and the agent has no part in it', async () => {
+    const agent = remindingAgent();
+    const { reminder } = await remind(agent, ADA);
+    assert.match((await cancelReminder(agent, { id: reminder.id, person: BEA.id })).error, /not waiting/);
+    assert.equal((await listReminders(agent, { person: ADA.id })).length, 1);
+    const mine = { id: reminder.id, person: ADA.id };
+    assert.deepEqual(await cancelReminder(agent, mine), { ok: true });
+    assert.deepEqual(agent.cancelled, [due(agent).id]);
+    assert.equal(agent.kept.has('wakeups'), false);
+    assert.equal((await wakeupDue(agent, due(agent).payload)).result, 'skip');
+    assert.equal(agent.submitted.length, 0);
+  });
+
+  it('has its own limit, which takes none of the agent\'s five', async () => {
+    const agent = remindingAgent();
+    for (let i = 0; i < MAX_REMINDERS; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.ok((await remind(agent, ADA, `${i + 1}h`)).reminder);
+    }
+    assert.match((await remind(agent, ADA)).error, /3 reminders waiting/);
+    assert.ok((await remind(agent, BEA)).reminder);
+    for (let i = 0; i < MAX_WAKEUPS; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const set = await quiet(() => setWakeup(agent, 'after', { after: '1h', message: `check ${i}` }, NOW));
+      assert.ok(set.wakeup);
+    }
+    const full = await setWakeup(agent, 'after', { after: '1h', message: 'one more' }, NOW);
+    assert.doesNotMatch(full.error, /Ada|Bea/);
+    assert.equal((full.error.match(/^- /gm) || []).length, MAX_WAKEUPS);
+  });
+
+  it('refuses what is no duration, more than 7 days, or a note that is too long', async () => {
+    const agent = remindingAgent();
+    assert.match((await remind(agent, ADA, 'soon')).error, /duration/);
+    assert.match((await remind(agent, ADA, '8d')).error, /at most 7 days/);
+    assert.match((await remind(agent, ADA, '1h', 'x'.repeat(501))).error, /at most 500/);
+    assert.equal(agent.schedules.length, 0);
+  });
+
+  it('is dropped, unsaid, once its person may not use the sidebar any more', async () => {
+    const agent = remindingAgent();
+    await remind(agent, ADA, '1h');
+    await remind(agent, BEA, '1h');
+    const { sqlite } = agent.env.DB;
+    // Ada is on no team now and not Adobe's: she signs in still, but nothing shows her the thread.
+    agent.env.SIGNIN_DOMAINS = 'staff.example';
+    sqlite.prepare('DELETE FROM team_members WHERE person = ?').run(ADA.id);
+    sqlite.prepare('UPDATE people SET staff = 0 WHERE id = ?').run(ADA.id);
+    assert.deepEqual(await quiet(() => wakeupDue(agent, due(agent).payload)), { result: 'skip', reason: 'no access' });
+    assert.equal(agent.submitted.length, 0);
+    assert.equal((await sidebarFor(agent.env, [THREAD])).length, 0);
+    assert.equal((await listReminders(agent, { person: ADA.id })).length, 0);
+
+    // Bea's is told: hers was never in question.
+    assert.equal((await quiet(() => wakeupDue(agent, due(agent, 1).payload))).result, 'told');
+    assert.deepEqual((await sidebarFor(agent.env, [THREAD])).map((m) => m.by.name), ['Bea']);
+  });
+
+  it('waits, not dropped, when it cannot be told whether its person may use the sidebar', async () => {
+    const agent = remindingAgent();
+    await remind(agent, ADA, '1h');
+    const { DB } = agent.env;
+    agent.env.DB = {
+      prepare(sql) {
+        if (/FROM people p LEFT JOIN team_members/.test(sql)) {
+          throw new Error('D1_ERROR: D1 DB is overloaded. Requests queued for too long.');
+        }
+        return DB.prepare(sql);
+      },
+      batch: (list) => DB.batch(list),
+    };
+    assert.equal((await quiet(() => wakeupDue(agent, due(agent).payload))).result, 'later');
+    assert.equal((await listReminders(agent, { person: ADA.id })).length, 1);
+    agent.env.DB = DB;
+    assert.equal((await quiet(() => wakeupDue(agent, agent.schedules.at(-1).payload))).result, 'told');
+    assert.equal((await sidebarFor(agent.env, [THREAD])).length, 1);
+  });
+
+  it('is dropped, unsaid, once the agent is turned off', async () => {
+    const agent = remindingAgent();
+    await remind(agent, ADA, '1h');
+    agent.env.AGENT_CHANNELS = '';
+    assert.deepEqual(await wakeupDue(agent, due(agent).payload), { result: 'skip', reason: 'no agent' });
+    assert.equal((await sidebarFor(agent.env, [THREAD])).length, 0);
+    assert.equal(agent.kept.has('wakeups'), false);
   });
 });

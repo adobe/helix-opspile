@@ -40,7 +40,7 @@ const state = {
   list: newList(),
   // The simple personal view's customer column: the places it holds while you read (columnPlace).
   column: null,
-  cache: new Map(), profiles: new Map(), experts: new Map(), expertsAt: new Map(), expertsOpen: null, headOpen: null, composers: new Composers(), attachments: new Map(), filtering: false,
+  cache: new Map(), profiles: new Map(), experts: new Map(), expertsAt: new Map(), expertsOpen: null, headOpen: null, reminders: new Map(), composers: new Composers(), attachments: new Map(), filtering: false,
   // The thread agents' latest turns, by inbox entry: { turn, latest, timer }.
   agents: new Map(),
   // Search (GET /api/search): the query, its words, the answer, and which request is current;
@@ -5537,6 +5537,7 @@ function toggleHeadMenu(name) {
   if (state.expertsOpen) closeExperts(state.expertsOpen);
   if (!was) {
     state.headOpen = { key: state.open, name };
+    if (name === 'remind') loadReminders(state.open);
     syncHeadMenus();
     // The first of its links, not one at its foot (the customer's profile under the tech stack).
     document.querySelector(`#pane > .ph [data-hm="${CSS.escape(name)}"] .hmpop a.hmi:not(.foot)`)?.focus();
@@ -5562,6 +5563,88 @@ function headWhat(title, chan) {
   const text = channelNames(title) || '(no text)';
   const sub = chan ? `<span class="chan" title="${esc(`Channel: ${chan}`)}">${esc(chan)}</span>` : '';
   return `<div class="what"><h2 title="${esc(text)}">${emojify(text)}</h2>${sub}</div>`;
+}
+
+// ---------------------------------------------------------------- remind me
+// The header's Remind me (POST /api/agent/remind, src/agent/wakeups.js `setReminder`): you ask to
+// be reminded if nobody posts in the thread for a while. The thread's agent keeps it, and counts
+// the time again from every post; once it is due it looks at the thread and tells you in the
+// sidebar where it stands. Nothing is posted to the channel. Yours are asked for when the menu
+// opens (`state.reminders`), and they are only yours.
+const REMIND_AFTER = [['4h', '4 hours'], ['1d', '1 day'], ['2d', '2 days'], ['3d', '3 days'], ['7d', '1 week']];
+
+/** "3 days", "4 hours", "90 minutes": a reminder's wait. */
+function remindSpan(seconds) {
+  const [size, unit] = [[86400, 'day'], [3600, 'hour'], [60, 'minute']].find(([s]) => seconds % s === 0) || [60, 'minute'];
+  const n = Math.round(seconds / size);
+  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+
+/** What the Remind me menu holds: yours waiting here, how long to wait, and a note for the agent. */
+function remindList(key) {
+  const waiting = (state.reminders.get(key) || []).map((r) => {
+    const what = `If nobody posts for ${remindSpan(r.seconds)}`;
+    const meta = [`by ${SHORT_DATE(new Date(r.due))}, ${clock(r.due)}`, r.note].filter(Boolean).join(' · ');
+    return `<div class="hmi lkrel"><span class="lkt"><span>${esc(what)}</span><small>${esc(meta)}</small></span>`
+      + `<button type="button" class="lkx" data-remind-cancel="${esc(r.id)}" data-key="${esc(key)}" title="Cancel this reminder" aria-label="Cancel this reminder"><span class="s2-cross" aria-hidden="true"></span></button></div>`;
+  });
+  const after = REMIND_AFTER.map(([v, label]) => `<button type="button" class="linkish" data-remind-after="${v}" data-key="${esc(key)}">${esc(label)}</button>`).join('');
+  return `${hmSection('Waiting', waiting)}<div class="hms"><div class="hmh">Remind me if nobody posts for</div>`
+    + `<div class="hmi remind-acts">${after}</div>`
+    + `<div class="hmi remind-note"><label class="fld"><span>Note for ${esc(AGENT_NAME)} (optional)</span><input type="text" maxlength="500" data-remind-note autocomplete="off"></label></div>`
+    + `<div class="hmnote">${esc(AGENT_NAME)} tells you in the sidebar where the thread stands. Nothing is posted to the channel.</div></div>`;
+}
+
+/** The header's Remind me, where you may talk to the thread's agent. */
+function remindMenu(key) {
+  if (!canSide(key) || state.as) return '';
+  const n = state.reminders.get(key)?.length || 0;
+  return headMenu('remind', {
+    button: `${wf('clock-pending')}<span class="lb">Remind me</span>${n ? `<span class="n">· ${n}</span>` : ''}`,
+    label: 'Remind me if nobody posts here for a while',
+    list: remindList(key),
+  });
+}
+
+/** Draws the open thread's Remind me again, in place: the menu stays open as it is. */
+function drawRemind(key) {
+  const hm = state.open === key ? document.querySelector('#pane > .ph [data-hm="remind"]') : null;
+  if (!hm) return;
+  const note = hm.querySelector('[data-remind-note]')?.value || '';
+  hm.querySelector('.hmpop').innerHTML = remindList(key);
+  hm.querySelector('[data-remind-note]').value = note;
+  const n = state.reminders.get(key)?.length || 0;
+  hm.querySelector('.hmb').innerHTML = `${wf('clock-pending')}<span class="lb">Remind me</span>${n ? `<span class="n">· ${n}</span>` : ''}<span class="chev s2-chevron" aria-hidden="true"></span>`;
+}
+
+/** Asks which reminders you have waiting in thread `key`. */
+async function loadReminders(key) {
+  const res = await request('GET', `/api/agent/remind?thread=${encodeURIComponent(key)}`).catch(() => null);
+  if (!res?.ok) return;
+  state.reminders.set(key, res.data.reminders || []);
+  drawRemind(key);
+}
+
+/** A click on a duration (sets the reminder) or on a waiting one's cross (cancels it). */
+async function remindAction(el) {
+  const { key } = el.dataset;
+  const cancel = el.dataset.remindCancel;
+  const note = document.querySelector('#pane > .ph [data-remind-note]')?.value.trim() || '';
+  const res = cancel
+    ? await request('POST', '/api/agent/remind/cancel', { thread: key, id: cancel })
+    : await request('POST', '/api/agent/remind', { thread: key, after: el.dataset.remindAfter, note });
+  if (!res.ok) {
+    toast(res.data.error || `Could not ${cancel ? 'cancel' : 'set'} the reminder: the inbox answered ${res.status}.`);
+    if (cancel) loadReminders(key);
+    return;
+  }
+  if (cancel) {
+    toast('Reminder cancelled.');
+  } else {
+    toast(`${AGENT_NAME} will tell you in the sidebar if nobody posts in this thread for ${remindSpan(res.data.reminder.seconds)}. Nothing goes to the channel.`);
+    closeHeadMenus();
+  }
+  loadReminders(key);
 }
 
 // ---------------------------------------------------------------- the sidebar
@@ -7535,7 +7618,7 @@ async function openThread(key, { live = false, cached = false, push = true } = {
     ? Follow.button({ kind: 'thread', id: key, name: thread.title || 'this thread' }) : '';
   const head = `<div class="ph"><button class="close" data-close title="Back to the threads" aria-label="Back to the threads">${BACK}</button>
       <div class="l1">${lead}${follow ? `<span class="ph-follow">${follow}</span>` : ''}</div>
-      <div class="l2">${techMenu(data)}${stackButton(data)}${linksMenu(facts, data.vocab?.facts)}${linkedMenu(data, key)}${hunchMenu(data, key)}${expertsHtml(key)}</div></div>`;
+      <div class="l2">${techMenu(data)}${stackButton(data)}${linksMenu(facts, data.vocab?.facts)}${linkedMenu(data, key)}${hunchMenu(data, key)}${remindMenu(key)}${expertsHtml(key)}</div></div>`;
   const reply = sideInline(key) ? sideComposer(key, thread)
     : composer(thread, resolveButton(thread, resolution), key);
   // Drawn meanwhile by another call (a page opened at a thread draws it twice at once, as it
@@ -14533,6 +14616,8 @@ async function start() {
     if (hm) { toggleHeadMenu(hm.dataset.hmToggle); return; }
     const un = e.target.closest('.ph [data-unlink]');
     if (un) { unlink(un); return; }
+    const rm = e.target.closest('.ph :is([data-remind-after], [data-remind-cancel])');
+    if (rm) { remindAction(rm); return; }
     const hu = e.target.closest('.ph :is([data-hunch-status], [data-hunch-thread], [data-hunch-drafts], [data-hunch-close])');
     if (hu) { hunchAction(hu); return; }
     // A link picked from a dropdown opens in a new tab; the dropdown closes.

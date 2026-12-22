@@ -360,6 +360,73 @@ export async function talkToAgent(env, me, body, canSee) {
 }
 
 /**
+ * What the reminder routes check first: that `me` may use the sidebar of `thread` (`canSee`, as
+ * talkToAgent) and that it has an agent. `{ t }` (src/agent/stub.js threadTarget), or `{ res }`,
+ * the answer to give.
+ */
+async function reminderTarget(env, me, thread, canSee, { write }) {
+  if (write && me.readonly) {
+    return { res: json({ error: 'read-only while viewing as someone else' }, 403) };
+  }
+  if (!env.AGENTS) {
+    return { res: json({ error: 'agents are not configured' }, 503) };
+  }
+  const t = await threadTarget(env, thread);
+  if (!t || !await canSee(t.entry.teams, t.entry)) {
+    return { res: json({ error: 'not found' }, 404) };
+  }
+  if (!t.enabled) {
+    return { res: json({ error: 'this thread has no agent' }, 409) };
+  }
+  return { t };
+}
+
+/**
+ * POST /api/agent/remind `{ thread, after, note? }`: `me` asks to be reminded if nobody posts in
+ * the thread for `after` (a duration, 30m, 4h, 2d, at most 7 days). The thread's agent keeps it as
+ * a wake-up (src/agent/wakeups.js `setReminder`), so nothing is stored in D1; once due, it writes
+ * their message to the thread's sidebar and answers it there, whatever the quiet experiment says.
+ * Only who may use the sidebar (`canSee`). Answers 201 with `{ reminder }`.
+ */
+export async function setThreadReminder(env, me, body, canSee) {
+  const { t, res } = await reminderTarget(env, me, body && body.thread, canSee, { write: true });
+  if (res) {
+    return res;
+  }
+  const agent = await agentStub(env, t.entry.key);
+  const out = await agent.remind({
+    person: me.id,
+    name: me.name || me.email || 'staff',
+    after: body.after,
+    note: body.note,
+  }).catch((e) => ({ error: e.message }));
+  return out.error ? json({ error: out.error }, 400) : json({ reminder: out.reminder }, 201);
+}
+
+/** GET /api/agent/remind?thread=: the reminders `me` has waiting in it, soonest first. */
+export async function threadReminders(env, me, thread, canSee) {
+  const { t, res } = await reminderTarget(env, me, thread, canSee, { write: false });
+  if (res) {
+    return res;
+  }
+  const agent = await agentStub(env, t.entry.key);
+  const reminders = await agent.reminders({ person: me.id }).catch(() => null);
+  return reminders ? json({ reminders }) : json({ error: 'could not read the reminders' }, 503);
+}
+
+/** POST /api/agent/remind/cancel `{ thread, id }`: cancels one of `me`'s own. Answers 204. */
+export async function cancelThreadReminder(env, me, body, canSee) {
+  const { t, res } = await reminderTarget(env, me, body && body.thread, canSee, { write: true });
+  if (res) {
+    return res;
+  }
+  const agent = await agentStub(env, t.entry.key);
+  const out = await agent.cancelReminder({ id: String(body.id || ''), person: me.id })
+    .catch((e) => ({ error: e.message }));
+  return out.error ? json({ error: out.error }, 404) : new Response(null, { status: 204 });
+}
+
+/**
  * GET /api/kb/chat?repo=&chat=: the conversation of `me` in the sidebar of knowledge base `base`
  * (`{ repo, kind, slug }`, src/kbchat.js), for whoever may read it (the caller checked): `chat`,
  * the one they ask for or the one they talked in last (null before the first), its `messages`,

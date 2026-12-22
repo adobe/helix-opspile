@@ -4912,6 +4912,23 @@ too (`src/agent/wakeups.js`). Each wakes it once, at least a minute and at most 
 five wait at a time at most; the prompt asks for one whenever it says it will come back to
 something.
 
+**Remind me.** A person sets one too, from the thread's header (Remind me; `POST
+/api/agent/remind`, `src/agent/wakeups.js` `setReminder`): "if nobody posts here for 2 days", at
+least a minute and at most 7 days, with a note for the agent if they like. It is a
+`wakeup_after_idle` the agent's object keeps in its own storage, so D1 has nothing of it: it is
+counted again from every later post, theirs and the agent's too, and it is not the agent's: the
+agent neither sees it nor counts it among its five, and a person has three waiting in a thread at
+most. Once due, it becomes the person's message in the thread's sidebar ("Reminder I asked for:
+nobody has posted in this thread for 2d. …", with their note), under the id kept from when it was
+set, and the agent is told it as any sidebar message (`talk`, `src/agent/sidebar.js`): it looks at
+the thread as it is and answers there, which reaches them, with the purple badge. Nothing goes to
+the channel. It is not held back by a quiet channel (they asked for it); an agent turned off since
+drops it unsaid, and so does one whose person may not use the thread's sidebar any more (asked again
+before their message is written). Only the person's own are listed (`GET /api/agent/remind`) and
+cancelled (`POST /api/agent/remind/cancel`); it is cancelled for good only if that comes before the
+object has read the list: one being told meanwhile is told. Who may use the sidebar may set one
+(`maySee`), and not while viewing as someone else.
+
 **Watching what the thread waits on.** A thread often waits on something elsewhere: a vendor's
 case, another team's thread, a GitHub issue or pull request. Someone tells the agent so in the
 sidebar (or the thread links it), and the agent watches it with `watch_related` (`agent_watches`,
