@@ -13,7 +13,7 @@
 import { DIMENSIONS, DO_GB, isStock } from '../src/cogs/prices.js';
 import { HOUR_DAYS } from '../src/cogs/rollup.js';
 import { AGENT_EMAIL } from '../src/draftevents.js';
-import { modelRun } from '../src/modelruns.js';
+import { armOfModel } from '../src/lineups.js';
 import { PREVIEW_MODEL } from './dev-ui-fixtures.mjs';
 import {
   assignedArm, CACHE, EXPERIMENTS, MODEL, PLAYBOOKS, PROMPT, QUIET, running, WRAPUP,
@@ -235,35 +235,43 @@ function seedPasts(bucket, rnd, pairs, now) {
 }
 
 /**
- * A model comparison that runs (src/modelruns.js), the deployed model against two candidates, for
- * RUN_DAYS days so far: the threads the model experiment left out are pinned to its arms, and each
- * arm's agents use its model.
+ * The agents' models over three phases (src/lineups.js), each from so many days ago to the next
+ * one's: Astra beside Opus 5.5, Sonnet 5.6 too, then Opus 5.6 as the base with the old one kept in
+ * the split. The threads the first model experiment left out are pinned to a phase's models, and
+ * their agents use them: `part` how much of a customer's work a model does, `failing` the share of
+ * its tool calls that fail, `sent` the share of its drafts sent, `commits` those to the knowledge
+ * bases a thread.
  */
-const RUN_DAYS = 7;
-const RUN = {
-  id: 'models-56',
-  models: { control: PREVIEW_MODEL, candidate: 'us.anthropic.claude-sonnet-5-6', 'candidate-2': 'us.openai.gpt-6.3-astra' },
+const US = {
+  opus55: PREVIEW_MODEL, opus56: 'us.anthropic.claude-opus-5-6', sonnet56: 'us.anthropic.claude-sonnet-5-6', astra: 'us.openai.gpt-6.3-astra',
 };
-const runPlan = (today) => ({
-  title: 'Three models: Opus, Sonnet 5.6 and Astra 6.3',
-  hypothesis: 'A candidate lowers cost per reply without reducing draft acceptance or increasing tool errors.',
-  from: new Date(today - RUN_DAYS * DAY_MS).toISOString(),
-  until: new Date(today + (28 - RUN_DAYS) * DAY_MS).toISOString(),
-  unit: 'thread',
-  arms: Object.entries(RUN.models).map(([id, label]) => ({ id, label })),
-  baseline: 'control',
-  primary: 'cost_per_reply',
-  secondary: [],
-  guardrails: [{ metric: 'acceptance', margin: 0.1 }, { metric: 'tool_error_rate', margin: 0.1 }],
-  mde: 0.2,
-  decision: 'Check that each candidate served its traffic. Adopt one only if its cost per reply falls and both guardrails hold.',
-  outcome: null,
-  conclusion: '',
-  modelTest: {
-    control: PREVIEW_MODEL,
-    candidates: [{ model: RUN.models.candidate }, { model: RUN.models['candidate-2'] }],
+const WORK = {
+  [US.opus55]: {
+    part: 0.3, failing: 0.04, sent: 0.6, commits: 2,
   },
-});
+  [US.opus56]: {
+    part: 0.26, failing: 0.03, sent: 0.68, commits: 2.4,
+  },
+  [US.sonnet56]: {
+    part: 0.36, failing: 0.05, sent: 0.62, commits: 0.8,
+  },
+  [US.astra]: {
+    part: 0.24, failing: 0.03, sent: 0.5, commits: 1.4,
+  },
+};
+const LINEUPS = [
+  { days: 21, models: [US.opus55, US.astra], why: 'Astra 6.3 beside Opus' },
+  { days: 10, models: [US.opus55, US.sonnet56, US.astra], why: 'Sonnet 5.6 is out' },
+  { days: 4, models: [US.opus56, US.opus55, US.sonnet56, US.astra], why: 'Opus 5.6 is the base; 5.5 stays to compare' },
+];
+const lineupsAt = (today) => LINEUPS.map((l, i) => ({
+  version: i + 1,
+  at: new Date(today - l.days * DAY_MS).toISOString(),
+  base: l.models[0],
+  models: l.models.map((model) => ({ arm: armOfModel(model), model })),
+  why: l.why,
+  by: 'dana@example.com',
+}));
 
 /** How long the agents' drafts have been counted, for the preview. */
 const DRAFT_DAYS = 40;
@@ -288,13 +296,39 @@ function seedDrafts(DB, rnd, now) {
   for (const key of pinned) {
     pin.run(key, MODEL.id, assignedArm(MODEL, key).id, MODEL.from);
   }
-  const run = modelRun(RUN.id, runPlan(now));
-  for (const { thread } of threads.filter((t) => !pinned.has(t.thread))) {
-    pin.run(thread, RUN.id, assignedArm(run, thread).id, run.from);
-  }
+  const lineups = lineupsAt(Date.parse(`${new Date(now).toISOString().slice(0, 10)}T00:00:00Z`));
+  threads.filter((t) => !pinned.has(t.thread)).forEach(({ thread }, i) => {
+    const l = lineups[i % lineups.length];
+    const run = { id: `models-${l.version}`, mixed: true, arms: l.models };
+    pin.run(thread, run.id, assignedArm(run, thread).arm, l.at);
+  });
   const insert = DB.sqlite.prepare(`INSERT INTO draft_events (thread, draft, version, action, how,
       person, by_agent, origin, origin_agent, changed, org, team, at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`);
+  // More of each phase's threads than the fake inbox has, so that its models can be told apart.
+  const commit = DB.sqlite.prepare(`INSERT INTO agent_actions (agent, action, org, team, at)
+    VALUES (?, 'kb_write', ?, ?, ?)`);
+  lineups.forEach((l, i) => {
+    const start = Date.parse(l.at);
+    const ends = Date.parse(lineups[i + 1]?.at || new Date(now).toISOString());
+    const run = { id: `models-${l.version}`, mixed: true, arms: l.models };
+    for (let n = 0; n < 45 * l.models.length; n += 1) {
+      const t = threads[n % threads.length];
+      const key = `preview:${run.id}:${n}`;
+      const { arm, model } = assignedArm(run, key);
+      const when = () => new Date(start + rnd() * (ends - start) * 0.99).toISOString();
+      pin.run(key, run.id, arm, l.at);
+      for (let k = Math.floor(rnd() * 3); k >= 0; k -= 1) {
+        const at = when();
+        const end = rnd() < WORK[model].sent ? 'sent' : 'discarded';
+        insert.run(key, at, at, 'saved', null, agent, 1, agent, null, t.org, t.team, at);
+        insert.run(key, at, at, end, 'me', person, 0, agent, 0, t.org, t.team, at);
+      }
+      for (let k = Math.floor(rnd() * 2 * WORK[model].commits); k > 0; k -= 1) {
+        commit.run(key, t.org, t.team, when());
+      }
+    }
+  });
   for (let i = DRAFT_DAYS - 1; i >= 0; i -= 1) {
     for (const t of threads) {
       const n = Math.floor(rnd() * 3);
@@ -520,12 +554,11 @@ function seedRegister(DB, today) {
   const wrapup = JSON.parse(DB.sqlite.prepare(`SELECT plan FROM experiment_plans
     WHERE experiment = 'wrapup' AND version = 1`).get().plan);
   add.run('wrapup', 2, JSON.stringify({ ...wrapup, until: at(24) }), 'Extended for power: the cost per reply would find −45% by the end, and the plan means to find 20%.', at(0), 'dana@example.com');
-  const compared = runPlan(today);
-  add.run(RUN.id, 1, JSON.stringify({
-    ...compared,
-    metrics: Object.fromEntries([compared.primary, ...compared.guardrails.map((g) => g.metric)]
-      .map((m) => [m, metrics[m]])),
-  }), null, at(-RUN_DAYS - 1), 'dana@example.com');
+  const lineup = DB.sqlite.prepare(`INSERT INTO model_lineups (version, at, base, models, why, by)
+    VALUES (?, ?, ?, ?, ?, ?)`);
+  for (const l of lineupsAt(today)) {
+    lineup.run(l.version, l.at, l.base, JSON.stringify(l.models), l.why, l.by);
+  }
   add.run('digest', 1, JSON.stringify({
     title: 'A morning digest of the threads waiting on the team',
     hypothesis: 'A digest of what waits each morning leaves fewer threads waiting on the team, at no more cost per reply.',
@@ -663,14 +696,15 @@ export function seedCogs(DB, now = Date.now(), bucket = null) {
         put('meter', 'bedrock', 'cache_read_tokens', opus, org, team, messages * 52000);
         put('meter', 'bedrock', 'cache_write_1h_tokens', opus, org, team, messages * 6100);
       }
-      if (AGENTS.has(org) && i < RUN_DAYS) {
-        // The model comparison's threads: Sonnet takes more rounds, Astra fewer, at their prices
-        // (Astra's from the catalog, as COGS has none of its own).
-        for (const [arm, part, failing] of [['control', 0.3, 0.04], ['candidate', 0.36, 0.05], ['candidate-2', 0.24, 0.03]]) {
+      const phase = LINEUPS.findLastIndex((l) => i <= l.days);
+      if (AGENTS.has(org) && phase >= 0) {
+        // The phase's pinned threads (Astra's price from the catalog, as COGS has none of its own).
+        for (const model of LINEUPS[phase].models) {
+          const { part, failing } = WORK[model];
           const m = messages * part;
-          const arms = `#${RUN.id}=${arm}`;
-          const tag = `${RUN.models[arm]}${arms}`;
-          if (arm === 'candidate-2') {
+          const arms = `#models-${phase + 1}=${armOfModel(model)}`;
+          const tag = `${model}${arms}`;
+          if (model === US.astra) {
             put('meter', 'bedrock', 'catalog_usd', tag, org, team, m * 0.035);
           }
           put('meter', 'bedrock', 'input_tokens', tag, org, team, m * 2400);

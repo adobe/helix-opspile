@@ -36,7 +36,9 @@ import { entryOf } from '../drafts.js';
 import { customerTeams } from '../shares.js';
 import { armTags, cacheRetention, hasShortPrompt } from '../experiments.js';
 import { quietCost } from '../quiet.js';
-import { pinnedArm, requestModel, threadModel } from './arms.js';
+import {
+  askedModel, livePin, pinnedArm, requestModel, syncLineup, threadModel,
+} from './arms.js';
 import { nextTools } from './agenttools.js';
 import {
   bashDeadline, bashWatchdog, denyBash, runBash, runScript,
@@ -243,17 +245,19 @@ export class ThreadAgent extends Agent {
       harness: async ({ storage, context, instrument }) => {
         const models = createModels();
         // The prompt cache's retention and the model, per request: the cache experiment's arm
-        // while it runs, else the `long` asked for below; and AGENT_MODEL (a model experiment's
-        // arm while its pins held, src/agent/arms.js, decided below, before any request), also
-        // where the session was started with another model.
+        // while it runs, else the `long` asked for below; and the model the lineup has for this
+        // thread (its pin's, else the base: src/agent/arms.js, decided below, before any
+        // request), also where the session was started with another model.
         models.setProvider(agentProvider(env, {
           cacheRetention: () => cacheRetention(this.name),
-          model: () => requestModel(env, this.modelArm),
+          model: () => requestModel(env, this.lineup, this.modelArm),
         }));
         const agent = {
           env,
           // The object's name, which the computer's gateway knows it by (src/agent/secrets.js).
           name: this.name,
+          // The Bedrock model it asks now, for what it signs (src/agent/tools.js).
+          model: () => askedModel(env, this.lineup, this.modelArm),
           hasThread: !this.name.startsWith('kb:'),
           target: () => this.target(),
           verdicts: (messages) => this.verdicts(messages),
@@ -408,20 +412,22 @@ export class ThreadAgent extends Agent {
   async threadModel() {
     return threadModel({
       env: this.env,
-      arm: await this.currentArm(),
+      pin: await this.currentArm(),
+      lineup: this.lineup,
       agent: async () => (await this.harness.conversation(ROOT_SESSION)).agent(BACKGROUND_CONTEXT),
     });
   }
 
-  /** The model experiment's arm this thread is pinned to, or null (src/agent/arms.js). */
+  /** The model this thread is pinned to, or null (src/agent/arms.js); the lineup read before. */
   async currentArm() {
     if (this.modelArm === undefined) {
-      // The D1 schedule read can yield to another open. Share the decision, not a failed read.
-      this.pinning ||= pinnedArm({ storage: this.ctx.storage, env: this.env, name: this.name })
-        .catch((error) => {
-          this.pinning = null;
-          throw error;
-        });
+      // The D1 read can yield to another open. Share the decision, not a failed read.
+      this.pinning ||= syncLineup(this).then(() => pinnedArm({
+        storage: this.ctx.storage, env: this.env, name: this.name, lineup: this.lineup,
+      })).catch((error) => {
+        this.pinning = null;
+        throw error;
+      });
       this.modelArm = await this.pinning;
     }
     return this.modelArm;
@@ -467,6 +473,8 @@ export class ThreadAgent extends Agent {
    */
   async syncTools() {
     this.syncPrompt();
+    // An agent that never read one is not open yet: it reads it as it opens, or fails there.
+    await syncLineup(this).catch(() => {});
     if (this.browserLease.current) {
       await this.browserLease.check(this.browserLease.current);
     }
@@ -1243,7 +1251,7 @@ export class ThreadAgent extends Agent {
         this.name,
         Date.now(),
         this.env,
-        { model: await this.currentArm() },
+        { model: livePin(this.lineup, await this.currentArm()) },
         about.org || null,
         about.channelId || null,
       ),
@@ -1284,7 +1292,7 @@ export class ThreadAgent extends Agent {
       }
       // The customer and the channel, as the tokens' tags have them (meterModelNow).
       const about = await this.target().catch(() => ({}));
-      const pins = { model: await this.currentArm() };
+      const pins = { model: livePin(this.lineup, await this.currentArm()) };
       countTool(scope, armTags(
         this.name,
         Date.now(),

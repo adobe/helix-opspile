@@ -15,6 +15,7 @@ import {
 } from './label.js';
 import { EMBEDDING_MODEL } from './rethread.js';
 import { authHeaders, gatewayBaseUrl, modelProblem } from './agent/model.js';
+import { currentLineup } from './lineups.js';
 import { threadVectorId } from './vectors.js';
 import { packVectors, saveAssignments, SAMPLE_VECTORS } from './trends.js';
 import { topicPlaces } from './topicspace.js';
@@ -744,13 +745,15 @@ export function parseNames(text, n) {
 export async function askNamer(env, system, user, { maxTokens = 6000 } = {}) {
   if (!modelProblem(env)) {
     try {
+      // The agents' base model (src/lineups.js), or the one they fall back to.
+      const model = (await currentLineup(env).catch(() => null))?.base || env.AGENT_MODEL;
       const res = await fetch(`${gatewayBaseUrl(env)}/v1/messages`, {
         method: 'POST',
         headers: {
           ...authHeaders(env), 'content-type': 'application/json', 'anthropic-version': '2023-06-01',
         },
         body: JSON.stringify({
-          model: env.AGENT_MODEL,
+          model,
           max_tokens: maxTokens,
           system,
           messages: [{ role: 'user', content: user }],
@@ -764,11 +767,11 @@ export async function askNamer(env, system, user, { maxTokens = 6000 } = {}) {
       const u = body.usage || {};
       for (const [metric, q] of [['input_tokens', u.input_tokens], ['output_tokens', u.output_tokens]]) {
         if (env.meter && q) {
-          env.meter.add('bedrock', metric, env.AGENT_MODEL, q);
+          env.meter.add('bedrock', metric, model, q);
         }
       }
       if (res.ok && text) {
-        return { text, model: env.AGENT_MODEL };
+        return { text, model };
       }
       console.log(JSON.stringify({ route: 'topicmap', namer: 'bedrock', status: res.status }));
     } catch (e) {

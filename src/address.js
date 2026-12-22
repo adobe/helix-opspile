@@ -39,8 +39,9 @@
  *                                                      (`topicNode`), a cluster `topic:<n>` of
  *                                                      map `map` (`clusterOf`), `product:…`, …
  *   /inbox/cogs?range=…                                COGS
- *   /inbox/cogs/experiments[/<id>|/_metrics|/_impact]?org=…  its Experiments: the list, one, the
- *                                                      metrics, the impact
+ *   /inbox/cogs/experiments[/<id>|/_models|/_metrics|/_impact]?org=…  its Experiments: the list,
+ *                                                      one, the agents' models, the metrics, the
+ *                                                      impact
  *   /inbox/portal[/waiting|/activity|/lobbies]         Portal, the admin team's: what waits, …
  *   /inbox/portal/apps/<host>  /inbox/portal/orgs/<channel>   an app, an organization's channel
  *   /channel/<channel>[/<thread>]#<message>            the customer portal (its own Worker)
@@ -563,10 +564,11 @@ export function readPortalAdmin(url) {
 // ---- the Experiments page --------------------------------------------------------------------
 
 /**
- * The Experiments page's views beside the list and an experiment's: the metrics' catalog, and
- * how opspile gets cases moving (src/impact.js).
+ * The Experiments page's views beside the list and an experiment's: the agents' models
+ * (src/lineups.js, src/modelhistory.js), the metrics' catalog, and how opspile gets cases moving
+ * (src/impact.js).
  */
-export const EXPERIMENT_VIEWS = ['_metrics', '_impact'];
+export const EXPERIMENT_VIEWS = ['_models', '_metrics', '_impact'];
 
 /**
  * An address of the Experiments page (ui/experiments.js), under COGS: the list, an experiment

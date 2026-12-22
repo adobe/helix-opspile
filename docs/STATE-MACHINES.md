@@ -984,14 +984,23 @@ tabs saving at once, a clock, and a save that moves the start; without the key, 
 or the window in force, each of which breaks it. **Experiment events.** none → added
 → removed (`experiment_events`): drawn on the timeline, read by nothing else.
 
-**Scheduled model comparisons.** A new plan with a model test reserves its window in the insert
-of version 1 (`schedule` in `src/modelruns.js`). Later versions change no routing. On a thread's
-first open, callers share one decision (`ThreadAgent.currentArm`): no pin → reading → pinned to
-an arm or to none → recorded in D1 for drafts. A failed read clears the promise, not a decision;
-a failed insert leaves the pin in storage to record on reopening. A pin stops routing and tagging
-at the end of its window. [ModelRuns.tla](models/ModelRuns.tla) checks three competing windows
-and two callers with a clock: without the insert guard two overlapping comparisons can run;
-without sharing the decision, two opens on opposite sides of an insert can store different pins.
+**Models' lineup.** AGENT_MODEL alone → version 1 → 2 → … (`model_lineups`, `src/lineups.js`):
+which model is the base and which ones new threads are split between, in effect from its `at` until
+the next one's. A save asks the models it adds first, then inserts the version after the one its
+form was made from, only while that is the latest (`WHERE MAX(version) = ?`): of two tabs one
+wins, the other is told to load the page again. An agent reads the latest as Pi opens and before it
+is told anything (`syncLineup`), keeps it in storage (`model:lineup`), and never replaces it by an
+older one read late; when D1 does not answer it goes on with the one it has, and one that never read
+any fails, to be tried again. **A thread's model** (`arm:model`, `src/agent/arms.js`): undecided →
+pinned to a model of the lineup, or to none, for good. Decided once, as Pi first opens (its opens
+share the decision, `ThreadAgent.currentArm`): an agent with nothing delivered or metered (`mark`,
+`cogs:usage`), in a lineup of more than one model, gets the one its name's hash says, any other
+none. Kept in storage first, then written to D1 (`agent_arms`), then marked `recorded`: a failed
+write is tried again at the next open. The thread asks its pin's model while the lineup has it, else
+the base (`askedModel`), and what it uses counts for the pin's phase while that version is the
+latest (`livePin`). [ModelLineups.tla](models/ModelLineups.tla) checks two tabs and two reads:
+without the version check a save undoes one it never saw, without the newer-only rule an agent
+goes back to a lineup that is over, without the shared decision two opens pin a thread twice.
 
 **Experiments' past.** none → built → an hour old → built again → each experiment built after its
 window closed, for good → all built for good (`snapshots/experiment-pasts.json` in the `CHANNELS`
@@ -1503,15 +1512,6 @@ the other prompt to the cache. An extension installed out of the arm is empty, s
 takes away `guide` and the tools' pointers to it too. Its tool calls are counted (`tool_calls`,
 `tool_errors`) with the arm of the moment of each call.
 
-**Model experiment pin.** undecided → pinned to an arm, or to none (`arm:model` in the agent's
-storage, `src/agent/arms.js`), for good, in effect until the experiment is released. Decided once,
-when Pi first opens: an agent with nothing delivered or metered (`mark`, `cogs:usage`) inside the
-window gets its thread's arm, any other none. Kept in storage first, then written to D1 (`agent_arms`), then marked `recorded`: a failed
-write is tried again at the next open, and the pin is never decided twice, so no thread changed
-model at the window's edges. A draft counts for the arm of its thread's pin. Since the experiment
-was released (`released`, 2026-12-08) a pin is still kept, but changes no model and tags nothing,
-and the drafts since count for no arm: every request asks AGENT_MODEL (`askedModel`).
-
 **Playbooks told.** not told → told at a version (`playbooks:told` in the agent's storage, by
 `<repo>:<path>`, the hash it was told; `src/agent/playbooks.js`, the playbooks experiment's `clef`
 arm only). With every delivery of new messages, the playbooks not told at their current hash are
@@ -1571,8 +1571,8 @@ of the code before (no `due`) fire as one of these. Modelled in
 [IdleCompact](models/IdleCompact.tla).
 
 **Asked model unusable.** usable → unusable for ten minutes → usable (`unusable` in
-`src/agent/model.js`, per isolate). A request the model asked instead of the session's (an arm's,
-or AGENT_MODEL for a session started on another model; `askedModel`) refuses before any answer
+`src/agent/model.js`, per isolate). A request the model asked instead of the session's (the
+lineup's for this thread; `askedModel`) refuses before any answer
 (`unusableModel`) goes to the session's model instead, and the asked model is not asked again
 until the time is up; meanwhile `threadModel` names the session's. Not stored, so a new isolate
 asks again; other failures are the request's, retried as any.

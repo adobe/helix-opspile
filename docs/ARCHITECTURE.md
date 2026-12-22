@@ -4655,24 +4655,15 @@ that pays depends on how far apart turns are. **Experiments** (`src/experiments.
 for a fixed window, each thread is in one arm by a hash of its key (salted with the experiment,
 the same arm all along; knowledge-base agents take no part), or of its customer's slug or its
 channel's id in an experiment by customer or by channel, and the provider asks for the arm's
-retention and model at every request (`armApi`, `src/agent/model.js`), so an agent that is
+retention at every request (`armApi`, `src/agent/model.js`), so an agent that is
 running at the window's edges switches on its next request. The cache experiment put half the
 threads on `short` from 2026-11-07 to 2026-11-14 (UTC), and it was a tie. The model experiment
-is pinned instead: a thread never changes model. An agent that first starts between 2026-11-17
-and 2026-12-01 (nothing delivered or metered yet) is pinned to its thread's arm for good
-(`src/agent/arms.js`: kept in its storage, `arm:model`, and in D1, `agent_arms`), half on
-Sonnet 5.5 at AGENT_MODEL's inference profile (`global.` for `global.`, `us.` for `us.`), where
-AGENT_MODEL is an Opus model; threads that started before, or start after, stay on AGENT_MODEL.
-The pin is read before the agent's first request, so there was no switch at midnight, and the
-Sonnet threads stayed on Sonnet after the window, until the pins were released (`released`,
-below). The session keeps AGENT_MODEL; the request
-asks the arm's model as itself (its prices and limits), and pi-ai drops the other model's
-thinking from the history (below, "Changing AGENT_MODEL"). A model the account cannot use (a 403, a
-404, a 400 about the model) falls back to AGENT_MODEL for ten minutes, logged
-(`experiment: 'model unusable'`), and shows on the dashboard as the arm's second model. Outside
-the windows every thread is on `long` and AGENT_MODEL. What an agent in an arm uses is counted
-for COGS with the arm in the detail (below). Sonnet won (cost per accepted draft −55%, the
-acceptance the same), and AGENT_MODEL became Sonnet on 2026-12-01.
+was pinned instead, so that no thread changed model: an agent that first started between 2026-11-17
+and 2026-12-01 was pinned to its thread's arm, half on Sonnet 5.5, and stayed there until the pins
+were released (`released`, below). Outside the window every thread is on `long`. What an agent in
+an arm uses is counted for COGS with the arm in the detail (below). Sonnet won (cost per accepted
+draft −55%, the acceptance the same), and AGENT_MODEL became Sonnet on 2026-12-01. The agents'
+models are a lineup since ("The models' lineup", below).
 
 **Opus again.** AGENT_MODEL went back to Opus 5.5 with the deploy after 2026-12-07, and the model
 experiment was released on 2026-12-08 (`released` in `src/experiments.js`): since then no arm
@@ -4688,47 +4679,68 @@ off for it. A week's knowledge-base writes per turn fell from 0.97 to 0.14 as So
 Opus costs twice as much per token, and the experiment found it 2.2 times as much per accepted
 draft; the experiments running beside the switch compare their arms at one model, from it on.
 
-**Scheduled model comparisons.** The admin team's **Compare models** on the Experiments page
-reserves a future window of up to 28 days for one or two candidates against the deployed Claude
-profile (`modelTest`: the `control` and its `candidates`, an arm each). Only this action starts a
-test: registering an ordinary plan never routes traffic. The first version of a new plan with
-`modelTest` fixes the profiles, window, unit and arms. The insert refuses a window that overlaps
-another comparison (`src/modelruns.js`, [ModelRuns.tla](models/ModelRuns.tla)). An amendment changes
-only how it is judged. A fresh thread agent looks up the comparison once before it runs. A salted
-hash splits the new threads equally: halves with one candidate, thirds with two, each candidate
-judged against the control in a scorecard of its own. Existing agents and knowledge bases do not
-join. Both pins release at the exclusive end, and neither applies while AGENT_MODEL differs from the
-control. There is no automatic promotion.
+**The models' lineup.** The admin team sets the agents' models on the **Models** page (COGS →
+Models, `src/lineups.js`), at once and without a deploy: the **base** model, and the models new
+threads are **split** between, equally, the base among them (`model_lineups`, a version a change).
+The base runs every thread that is pinned to no other model, the threads from before, the knowledge
+bases and the topics' namer. A thread that starts while there is a split is pinned to one of the
+models by a hash of its name (`src/agent/arms.js`, `agent_arms`), and stays on it as long as a
+lineup has it, through a change of the base too; the threads of a model taken out go on with the
+base. Every agent reads the lineup as it opens and before it is told anything (`syncLineup`), so a
+change reaches it with its next turn. A save asks each model it adds once, as an agent would but
+with nothing of a customer's (`testModel`), and refuses one this account cannot use: the catalog
+lists profiles, not access (Claude Opus 5.6, for one, needs the account's data retention mode to be
+`aws_review`). The base is a Claude, as a GPT is sent no images. A lineup is checked for races by
+[ModelLineups.tla](models/ModelLineups.tla).
 
-Claude candidates use Messages; GPT candidates use Responses (`/openai/v1/responses`, text and tools
-only, `store: false`) on the same Bedrock runtime, region, gateway and credentials. The profile must
-match the control's geography. The catalog lists candidates, not account access. `testModel` asks a
-profile once as an agent would, without the fallback, which says whether the account may use it. For
-an unlisted profile the admin supplies four flat token prices; GPT-6.3 Astra (both price tiers) and
-Claude 5.6, newer than the pinned pi-ai, are described in `src/agent/model.js`. COGS uses the
-ledger's total cost where it has no token prices of its own. As above, an unavailable model falls
-back: check which profiles actually ran under the arms' totals. Pinned comparisons judge cost,
-tokens, tools, drafts and replies, not unpinned threads' activity or outcomes. The default is cost
-per reply with acceptance and tool errors as guardrails. As the Sonnet test showed, also review what
-the agents did before switching models.
+AGENT_MODEL is the base until a lineup is saved. After that it says the geography (`us.`,
+`global.`), which model a new session names, and so what a request falls back to: keep it a model
+that is known to work, and change it now and then to one that stays available.
 
-**Changing AGENT_MODEL.** Every agent asks AGENT_MODEL at its next request, whatever model its
-session was started with (`askedModel`, `src/agent/arms.js`; a pinned arm's while its pins hold):
-the session still names its first model, which pi resolves before each request, and the provider
-sends the request to AGENT_MODEL instead (`armApi`), as itself (its prices and limits). pi-ai drops
-the other model's thinking from the history (Anthropic's API would drop it too: a model cannot read
-another's signed thinking), keeps its text and tool calls, and asks for adaptive thinking, which
-needs no thinking block before a tool call, so a switch half way through a tool round works; the
-first request after it writes the whole prompt to the cache again, as one after an idle hour does.
-Where AGENT_MODEL cannot be used (a 403, a 404, a 400 about the model), the request goes to the
-session's model for ten minutes, logged (`experiment: 'model unusable'`), and the thread's status
-and its tools' use name that model meanwhile (`threadModel`). So that the sessions' models
-resolve, the provider offers every Claude model pi-ai knows at AGENT_MODEL's inference profile
-(`offeredModels`, `src/agent/model.js`), not only AGENT_MODEL; a session naming a model it does not
-offer fails every request (no model), so a change of inference profile (`us.` to `global.`) leaves
-the older sessions without theirs. Before Opus came back, a session went on with the model it was
-started with instead, so that no thread changed model: the threads started on Sonnet after
-2026-12-01, and the experiment's Sonnet arm, are the ones that changed model then.
+**Comparing models over time.** The time between two changes is a **phase**. A phase is judged by
+the threads that started in it, for what they did while it lasted: their use is tagged
+`#models-<version>=<arm>`, their drafts are found by their pins. So a change of the base, or of the
+split, half way through a comparison ends one phase and starts the next, for every model at once,
+and mixes nothing. What a reply costs changes with the threads, the prompts and the tools of the
+time, so the page never sets one phase's figure against another's (`src/modelhistory.js`). In each
+phase the log of a metric is the phase's level plus the model's effect; the levels drop out, and the
+effects are fitted to all the phases at once by weighted least squares (`network`, a network
+meta-analysis with fixed effects). Models that ran side by side are compared by that, over every
+phase they did; models that never met, through those both ran beside, with the wider interval
+that costs; models nothing links are not compared. Where the phases disagree by more than their
+counts allow, the intervals widen by as much. So a new base is comparable with everything before it
+only if the old one stays in the split for a while. The first experiment (Opus or Sonnet 5.5) and
+the comparisons scheduled before there were lineups (`modelTest` plans, `src/modelruns.js`; the
+first lineup ended them) are phases too.
+
+The page compares cost per reply, acceptance, tool errors and knowledge commits per thread: the
+last because the first experiment measured only the drafts and missed how much less Sonnet learned.
+An arm of which more than a tenth ran on the fallback is left out. The intervals come from counts
+(replies, drafts, calls, commits), as elsewhere, and the page can be looked at any day: a difference
+found early may be chance. COGS counts Claude at its base list price and a GPT at its US one, 10%
+above base, so a GPT looks that much dearer than it is. A new base is an event on the
+experiments' timeline: it changes every arm of the other experiments at once, not their comparison.
+
+Claude models use Messages; GPT models use Responses (`/openai/v1/responses`, text and tools only,
+`store: false`) on the same Bedrock runtime, region, gateway and credentials. A profile must match
+AGENT_MODEL's geography. For an unlisted one the admin supplies four flat token prices; GPT-6.3
+Astra (both price tiers) and Claude 5.6, newer than the pinned pi-ai, are described in
+`src/agent/model.js`. COGS uses the ledger's total cost where it has no token prices of its own.
+
+**A thread that changes model.** Every request asks the lineup's model for its thread, whatever
+model its session was started with: the session still names its first model, which pi resolves
+before each request, and the provider sends the request to the other one instead (`armApi`), as
+itself (its prices and limits). pi-ai drops the other model's thinking from the history (Anthropic's
+API would drop it too: a model cannot read another's signed thinking), keeps its text and tool
+calls, and asks for adaptive thinking, which needs no thinking block before a tool call, so a switch
+half way through a tool round works; the first request after it writes the whole prompt to the cache
+again, as one after an idle hour does. Where the model cannot be used (a 403, a 404, a 400 about the
+model), the request goes to the session's model for ten minutes, logged (`experiment: 'model
+unusable'`), and the thread's status and its tools' use name that model meanwhile (`threadModel`).
+So that the sessions' models resolve, the provider offers every Claude model it knows at
+AGENT_MODEL's inference profile (`offeredModels`, `src/agent/model.js`); a session naming a model it
+does not offer fails every request (no model), so a change of inference profile (`us.` to `global.`)
+leaves the older sessions without theirs.
 
 **Compaction.** pi compacts a transcript on its own only near the model's context window, which
 pi-ai gives Opus and Sonnet 5.5 as 1M tokens: a long thread keeps its whole history, and every turn

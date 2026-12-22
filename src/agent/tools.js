@@ -880,7 +880,7 @@ function hunchTools(ctx, { from, all = false, refused = async () => null }) {
  */
 export function opspileExtension(ctx) {
   const { env } = ctx;
-  const by = () => `opspile-agent/${env.AGENT_MODEL || 'unknown'}`;
+  const by = () => `opspile-agent/${ctx.model?.() || env.AGENT_MODEL || 'unknown'}`;
   const pinnedTo = async (conversation) => (ctx.pinned ? ctx.pinned(conversation) : null);
 
   async function repo(id) {
@@ -2021,7 +2021,7 @@ const RULE_ARGS = {
  */
 function extractionTools(ctx, refused = async () => null) {
   const { env } = ctx;
-  const who = () => `opspile-agent/${env.AGENT_MODEL || 'unknown'}`;
+  const who = () => `opspile-agent/${ctx.model?.() || env.AGENT_MODEL || 'unknown'}`;
   const team = async () => {
     const t = await ctx.target();
     return t.team;
@@ -3045,7 +3045,7 @@ function foundText(icons) {
  */
 function customerIconTool(ctx, chatIn) {
   const { env } = ctx;
-  const by = () => `opspile-agent/${env.AGENT_MODEL || 'unknown'}`;
+  const by = () => `opspile-agent/${ctx.model?.() || env.AGENT_MODEL || 'unknown'}`;
   return defineTool({
     name: 'customer_icon',
     description: 'The customer\'s icon, which the inbox shows beside its name everywhere. `show`: what it is and where it comes from (the knowledge base\'s icon, one the admin team set, or, without either, the favicon of its usual mail domain: the one most of its people outside Adobe write from, which is a partner\'s logo where a partner\'s people write most). `find`: icons on the websites its name and mail domains suggest, each with Clef\'s word on whether it is the customer\'s own (`fresh` looks again). `set`: makes a picture its icon, kept in kb-org (icon.png, .jpg, .webp or .gif) with a commit and a log entry, as any change: `icon`, a domain (its favicon) or an https:// address of a PNG, JPEG, WebP, GIF or .ico picture (one find gave, or one the person gave you), or `file`, a picture on your computer. An SVG or a page is refused: a browser could run it. `remove`: deletes it, and the inbox shows the usual mail domain\'s favicon again. set and remove only for someone on the knowledge base\'s team.',
@@ -3198,7 +3198,7 @@ async function productIconsText(env, artifact, only = null) {
  */
 function productIconTool(ctx, chatIn) {
   const { env } = ctx;
-  const by = () => `opspile-agent/${env.AGENT_MODEL || 'unknown'}`;
+  const by = () => `opspile-agent/${ctx.model?.() || env.AGENT_MODEL || 'unknown'}`;
   return defineTool({
     name: 'product_icon',
     description: 'The icons of the products in your team\'s catalog (products/ of kb-team), which the inbox shows beside a product\'s name (what to follow, …): Adobe\'s products and other companies\' alike. An icon goes beside its concept, products/<id>.png (or .jpg, .webp, .gif) beside products/<id>.md, of a technology, a product that groups features (products/adobe/aem-sites: every feature without one of its own shows it) or a vendor (products/github: each of its products without one shows it). `show`: each concept with its icon, the one it shows instead, or none (`tech` for one). `set`: makes a picture the icon of `tech`, with a commit and a log entry, as any change: `icon`, a domain (its favicon: right for a company\'s own product, such as github.com) or an https:// address of a PNG, JPEG, WebP, GIF or .ico picture (a product\'s logo you found with web_search, or one the person gave you), or `file`, a picture on your computer. A logo of a few hundred pixels, square, on a transparent or plain background shows best; an SVG or a page is refused: a browser could run it. `remove`: deletes it. set and remove only for someone on the team.',

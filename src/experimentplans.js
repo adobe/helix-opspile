@@ -29,12 +29,11 @@
  *   deploy), drawn on the timeline, so that a figure across one is read as such.
  *
  * Versions are written with their number (`version`, the primary key): two saves of the same
- * version meet there, and the second is told to load the plan again. Model comparisons also
- * reserve their window at the insert (src/modelruns.js).
+ * version meet there, and the second is told to load the plan again. The agents' models are not
+ * planned here: they are set, and compared, on the Models page (src/lineups.js).
  */
 
 import { EXPERIMENTS } from './experiments.js';
-import { comparison, schedule } from './modelruns.js';
 import { checkMetric, isDaily, METRIC_ID } from './experimentmetrics.js';
 import { json } from './http.js';
 
@@ -276,7 +275,7 @@ export async function savePlan(env, me, body, now = Date.now()) {
   let input = body?.plan;
   let setup;
   if (test) {
-    // Only the judgement changes. Even an old client cannot turn routing off or replace it.
+    // A model comparison from before there were lineups (src/modelruns.js): only how it is judged.
     const {
       from, until, unit, arms, baseline,
     } = registered;
@@ -284,13 +283,7 @@ export async function savePlan(env, me, body, now = Date.now()) {
       from, until, unit, arms, baseline, modelTest: test,
     };
   } else if (input?.modelTest) {
-    if (registered || code || id !== body.experiment) {
-      return json({ error: 'Schedule a model test under a new experiment id.' }, 400);
-    }
-    setup = comparison(env, input, now);
-    if (setup.error) {
-      return json(setup, 400);
-    }
+    return json({ error: 'The agents’ models are set on the Models page.' }, 400);
   }
   if (setup) {
     input = { ...input, ...setup };
@@ -326,14 +319,8 @@ export async function savePlan(env, me, body, now = Date.now()) {
   const at = new Date(now).toISOString();
   try {
     const values = [id, latest + 1, JSON.stringify(checked.plan), why || null, at, who(me)];
-    if (setup && !latest) {
-      if (!await schedule(env, values, checked.plan)) {
-        return json({ error: 'Another model comparison occupies this window. Choose different dates.' }, 409);
-      }
-    } else {
-      await env.DB.prepare(`INSERT INTO experiment_plans (experiment, version, plan, why, at, by)
-        VALUES (?, ?, ?, ?, ?, ?)`).bind(...values).run();
-    }
+    await env.DB.prepare(`INSERT INTO experiment_plans (experiment, version, plan, why, at, by)
+      VALUES (?, ?, ?, ?, ?, ?)`).bind(...values).run();
   } catch (e) {
     if (taken(e)) {
       return json({ error: 'the plan was saved meanwhile: load it again' }, 409);
