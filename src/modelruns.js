@@ -13,8 +13,11 @@
 // A model comparison is executable only on explicit registration, never inferred from a title,
 // labels or metrics. Version 1 fixes the entire routing decision. Later versions can amend how
 // it is judged, but cannot silently move the window or change the model a thread is pinned to.
-import { candidateModels, compatibleModel } from './agent/model.js';
+import {
+  candidateModels, compatibleModel, modelProblem, testModel,
+} from './agent/model.js';
 import { MODEL } from './experiments.js';
+import { json } from './http.js';
 
 /** How many models one comparison may set against the deployed one. */
 export const MAX_CANDIDATES = 2;
@@ -72,6 +75,22 @@ export function comparison(env, input, now) {
     arms: [{ id: 'control', label: control },
       ...wanted.map((c) => ({ id: c.id, label: c.model }))],
   };
+}
+
+/**
+ * Whether this account may use the profile `body.model`, the deployed one or one that could be
+ * compared with it: asked once from here, where the Bedrock key is (`testModel`).
+ */
+export async function tryModel(env, body) {
+  const id = body?.model;
+  const problem = modelProblem(env);
+  if (problem) {
+    return json({ error: `Agents are off: ${problem}.` }, 503);
+  }
+  if (id !== env.AGENT_MODEL && !compatibleModel(env.AGENT_MODEL, id)) {
+    return json({ error: 'Choose a Claude or GPT profile in the deployed model’s geography.' }, 400);
+  }
+  return json(await testModel(env, id));
 }
 
 /** As src/experiments.js describes a pinned experiment, released at the end of its window. */

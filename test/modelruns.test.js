@@ -157,6 +157,42 @@ describe('model comparisons', () => {
     }
   });
 
+  it('tests a model from the Worker, its own answer or refusal, for the admin team only', async () => {
+    const env = {
+      ...setup(), AGENT_GATEWAY: 'gateway', AI_GATEWAY_ACCOUNT: 'account', BEDROCK_API_KEY: 'test-key',
+    };
+    const boss = { id: 1, teams: [{ slug: 'admin' }], staff: 1 };
+    const path = new URL('https://example.org/api/admin/cogs/experiments/test-model');
+    const ask = async (model, who = boss, e = env) => {
+      const res = await admin(new Request(path, { method: 'POST', body: JSON.stringify({ model }) }), e, path, who);
+      return [res.status, await res.json()];
+    };
+    const manager = { id: 2, teams: [{ slug: 'ops', role: 'manager' }], staff: 1 };
+    const calls = [];
+    const saved = globalThis.fetch;
+    globalThis.fetch = async (address, init) => {
+      calls.push(JSON.parse(init.body));
+      return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'data retention mode is not allowed' } }, { status: 400 });
+    };
+    try {
+      const opus = 'us.anthropic.claude-opus-5-6';
+      const [status, answer] = await ask(opus);
+      assert.equal(status, 200);
+      assert.deepEqual([answer.model, answer.ok, answer.tool], [opus, false, false]);
+      assert.match(answer.error, /data retention mode/);
+      // Asked as an agent asks, once, and never the deployed model instead.
+      assert.deepEqual(calls.map((c) => c.model), [opus]);
+      assert.equal(calls[0].thinking.type, 'adaptive');
+      assert.equal(calls[0].tools[0].name, 'status');
+      assert.equal((await ask('eu.anthropic.claude-opus-5-6'))[0], 400);
+      assert.equal((await ask(opus, manager))[0], 403);
+      assert.equal((await ask(opus, boss, setup()))[0], 503);
+      assert.equal(calls.length, 1);
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
   it('reserves the window atomically across ids and fixes routing at version one', async () => {
     const env = setup();
     const writes = await Promise.all([register(env), register(env, {}, 'other')]);

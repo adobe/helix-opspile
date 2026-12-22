@@ -517,14 +517,16 @@ bases (OKF; see ARCHITECTURE, "Thread agents"). To turn them on:
 4. Turn agents on or off per channel on the team's page in Teams (**Thread agents**): the
    admin team for every channel, team managers for their teams' channels.
 
-**Compare models.** In **COGS → Experiments → Compare models**, an admin can test a Bedrock
-profile against the deployed Claude model without a deploy. For example, choose
-`us.openai.gpt-6.3-astra` for a US control, give the comparison a title and a new ID such as
-`astra-63`, then review the UTC dates and metrics. A second candidate is optional. Check that the
-Bedrock key may invoke each profile first, and that the account's data retention mode allows it
-(Claude Opus 5.6 needs `aws_review`). **Schedule comparison** commits the dates and models and
-splits new thread agents equally between the models for that window. The default is two weeks starting tomorrow. Check the actual models in
-the arms' totals for fallbacks. See "Scheduled model comparisons" in docs/ARCHITECTURE.md.
+**Compare models.** In **COGS → Experiments → Compare models**, an admin can test a Bedrock profile
+against the deployed Claude model without a deploy. For example, choose `us.openai.gpt-6.3-astra`
+for a US control, give the comparison a title and a new ID such as `astra-63`, then review the UTC
+dates and metrics. A second candidate is optional. Check that the Bedrock key may invoke each
+profile first (`POST /api/admin/cogs/experiments/test-model` with `{ "model": "<profile>" }` asks it
+once from the Worker), and that the account's data retention mode allows it (Claude Opus 5.6 needs
+`aws_review`). **Schedule comparison** commits the dates and models and splits new thread agents
+equally between the models for that window. The default is two weeks starting tomorrow. Check the
+actual models in the arms' totals for fallbacks. See "Scheduled model comparisons" in
+docs/ARCHITECTURE.md.
 
 GitHub repositories the agents may read are rows in `agent_repos`, data like the rules:
 `INSERT INTO agent_repos (scope, slug, url, note) VALUES ('org', 'acme', 'https://github.com/acme/site', 'their site')`

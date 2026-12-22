@@ -914,9 +914,10 @@ function powerCard(x, other, scorecard) {
   const units = rows.some((m) => m.power.units)
     ? `<p class="hint warn">Split by ${esc(unitWords[x.unit][1])}: more days add less than these say, as the ${esc(unitWords[x.unit][1])}' own differences do not shrink. More ${esc(unitWords[x.unit][1])}, or a larger effect, help more.</p>` : '';
   const primary = primaryIn(scorecard);
+  const first = other === otherArm(x);
   const tooFar = primary?.power && !primary.power.enough && !primary.power.reachable
     ? '<p class="hint warn">No extension within four times the window (90 days at most) lets its primary metric find what the plan means to: aim for a larger effect, or judge by a metric that finds it (Metrics).</p>' : '';
-  const pending = x.extension
+  const pending = x.extension && first
     ? `<div class="pending"><b>Extension to ${esc(md(lastDay(x.extension)))} registered, waiting for the code.</b> The agents follow the window in <code>src/experiments.js</code>: set this experiment's <code>until: '${esc(x.extension.replace('.000Z', 'Z'))}'</code> there and deploy. Until then it ends ${esc(md(lastDay(x.until)))}.</div>` : '';
   return `<div class="card"><h2>Power <span class="sub">${x.others ? `${esc(armLabel(x, other))}: ` : ''}${ended ? 'what its window let each metric find' : 'whether its window will let each metric find what the plan means to, by its end'}</span></h2>
     ${pending}

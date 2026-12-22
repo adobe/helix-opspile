@@ -20,6 +20,7 @@ import { impactReport } from './impact.js';
 import {
   addEvent, deleteEvent, saveMetric, savePlan,
 } from './experimentplans.js';
+import { tryModel } from './modelruns.js';
 import { rollupCogs } from './cogs/rollup.js';
 import { buildTopicMap, latestTopicMap } from './topicmap.js';
 import { queueRelabel } from './label.js';
@@ -2624,6 +2625,8 @@ async function adminRoute(request, env, url, me) {
     case 'GET cogs/experiments': return json(await experimentsReport(env, url));
     case 'GET cogs/experiments/metrics': return json(await metricsReview(env, url));
     case 'PUT cogs/experiments/plans': return savePlan(env, me, body);
+    // Whether a model may be used, asked once (src/modelruns.js).
+    case 'POST cogs/experiments/test-model': return tryModel(env, body);
     case 'PUT cogs/experiments/metrics': return saveMetric(env, me, body);
     case 'POST cogs/experiments/events': return addEvent(env, me, body);
     case 'DELETE cogs/experiments/events': return deleteEvent(env, body);
