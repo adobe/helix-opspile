@@ -245,7 +245,7 @@ describe('the models\' lineup', () => {
     const first = () => new Promise((r) => {
       answer = () => r(row);
     });
-    slow.env = { DB: { prepare: () => ({ first }) } };
+    slow.env = { ...env, DB: { prepare: () => ({ first }) } };
     const late = syncLineup(slow);
     await save(env, { version: 1, base: OPUS56, models: [OPUS56] });
     slow.env = env;
