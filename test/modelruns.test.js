@@ -16,10 +16,11 @@ import { createModels } from '@earendil-works/pi-ai/models';
 import { admin } from '../src/admin.js';
 import { pinnedArm, requestModel } from '../src/agent/arms.js';
 import {
-  agentProvider, candidateModels, PROVIDER, resetUnusable,
+  agentModel, agentProvider, candidateModels, PROVIDER, resetUnusable,
 } from '../src/agent/model.js';
 import { experimentsReport } from '../src/cogs/experiments.js';
 import { modelUsage } from '../src/cogs/meter.js';
+import { costOf } from '../src/cogs/prices.js';
 import { cogsReport } from '../src/cogs/report.js';
 import { readRegister, savePlan } from '../src/experimentplans.js';
 import { armTags, assignedArm } from '../src/experiments.js';
@@ -100,6 +101,98 @@ describe('model comparisons', () => {
     assert.equal(requestModel(env, pin, end), control);
   });
 
+  it('splits new threads equally between the deployed model and two candidates', async () => {
+    const opus = 'us.anthropic.claude-opus-5-6';
+    const sonnet = 'us.anthropic.claude-sonnet-5-6';
+    const env = { DB: d1(), AGENT_MODEL: opus };
+    const test = (...models) => ({
+      modelTest: { control: opus, candidates: models.map((model) => ({ model })) },
+    });
+    const refused = [test(), test(sonnet, sonnet), test(sonnet, opus),
+      test(sonnet, candidate, control), test(sonnet, 'us.openai.gpt-next')];
+    const failures = await Promise.all(refused.map((p) => register(env, p)));
+    assert.ok(failures.every((r) => r.status === 400));
+    assert.equal((await register(env, test(sonnet, candidate))).status, 200);
+    const run = await currentRun(env, start);
+    assert.deepEqual(run.arms.map((a) => [a.id, a.model]), [
+      ['control', opus], ['candidate', sonnet], ['candidate-2', candidate]]);
+    const names = Array.from({ length: 6000 }, (_, i) => `slack:C${i % 40}:${1797000000 + i}.${i}`);
+    for (const a of run.arms) {
+      const n = names.filter((name) => assignedArm(run, name).id === a.id).length;
+      assert.ok(Math.abs(n - 2000) < 150, `${a.id}: ${n} of 6000`);
+    }
+    const asked = await Promise.all(run.arms.map(async (a) => {
+      const pin = await pinnedArm({
+        env, name: nameOf(run, a.id), storage: storage(), now: start,
+      });
+      return [requestModel(env, pin, start), requestModel(env, pin, end)];
+    }));
+    assert.deepEqual(asked, [[opus, opus], [sonnet, opus], [candidate, opus]]);
+    // Each candidate has a scorecard of its own against the deployed model.
+    const report = await experimentsReport(env, url(`?id=${experiment}`), { now: end });
+    const x = report.experiments.find((e) => e.id === experiment);
+    assert.deepEqual(x.others.map((o) => o.arm), ['candidate-2']);
+    assert.deepEqual(x.others[0].scorecard.map((m) => m.id), x.scorecard.map((m) => m.id));
+  });
+
+  it('runs a comparison saved when there was only one candidate', async () => {
+    const env = setup();
+    await register(env);
+    env.DB.sqlite.prepare(`UPDATE experiment_plans SET plan = json_set(plan, '$.modelTest',
+      json(?)) WHERE experiment = ?`).run(JSON.stringify({ control, candidate }), experiment);
+    const run = await currentRun(env, start);
+    assert.deepEqual(run.arms.map((a) => a.model), [control, candidate]);
+  });
+
+  it('knows Claude 5.6 before pi-ai\'s catalog does, at each geography', () => {
+    for (const [id, name, input] of [['claude-opus-5-6', 'Claude Opus 5.6', 4], ['claude-sonnet-5-6', 'Claude Sonnet 5.6', 2]]) {
+      assert.ok(candidateModels(control).includes(`us.anthropic.${id}`));
+      const model = agentModel({}, `us.anthropic.${id}`);
+      assert.equal(model.name, `${name} (Bedrock)`);
+      assert.equal(model.contextWindow, 1000000);
+      assert.equal(model.compat.forceAdaptiveThinking, true);
+      assert.equal(model.cost.input, input);
+      const usd = costOf('bedrock', 'input_tokens', `us.anthropic.${id}#model=x`, 1e6);
+      assert.ok(Math.abs(usd - input) < 1e-9);
+    }
+  });
+
+  it('tests a model from the Worker, its own answer or refusal, for the admin team only', async () => {
+    const env = {
+      ...setup(), AGENT_GATEWAY: 'gateway', AI_GATEWAY_ACCOUNT: 'account', BEDROCK_API_KEY: 'test-key',
+    };
+    const boss = { id: 1, teams: [{ slug: 'admin' }], staff: 1 };
+    const path = new URL('https://example.org/api/admin/cogs/experiments/test-model');
+    const ask = async (model, who = boss, e = env) => {
+      const res = await admin(new Request(path, { method: 'POST', body: JSON.stringify({ model }) }), e, path, who);
+      return [res.status, await res.json()];
+    };
+    const manager = { id: 2, teams: [{ slug: 'ops', role: 'manager' }], staff: 1 };
+    const calls = [];
+    const saved = globalThis.fetch;
+    globalThis.fetch = async (address, init) => {
+      calls.push(JSON.parse(init.body));
+      return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'data retention mode is not allowed' } }, { status: 400 });
+    };
+    try {
+      const opus = 'us.anthropic.claude-opus-5-6';
+      const [status, answer] = await ask(opus);
+      assert.equal(status, 200);
+      assert.deepEqual([answer.model, answer.ok, answer.tool], [opus, false, false]);
+      assert.match(answer.error, /data retention mode/);
+      // Asked as an agent asks, once, and never the deployed model instead.
+      assert.deepEqual(calls.map((c) => c.model), [opus]);
+      assert.equal(calls[0].thinking.type, 'adaptive');
+      assert.equal(calls[0].tools[0].name, 'status');
+      assert.equal((await ask('eu.anthropic.claude-opus-5-6'))[0], 400);
+      assert.equal((await ask(opus, manager))[0], 403);
+      assert.equal((await ask(opus, boss, setup()))[0], 503);
+      assert.equal(calls.length, 1);
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
   it('reserves the window atomically across ids and fixes routing at version one', async () => {
     const env = setup();
     const writes = await Promise.all([register(env), register(env, {}, 'other')]);
@@ -120,7 +213,7 @@ describe('model comparisons', () => {
     assert.equal((await savePlan(env, me, edited, start)).status, 200);
     assert.equal((await savePlan(env, me, edited, start)).status, 409);
     const latest = (await readRegister(env)).plans[run.id].at(-1).plan;
-    assert.deepEqual(latest.modelTest, { control, candidate });
+    assert.deepEqual(latest.modelTest, { control, candidates: [{ model: candidate }] });
     assert.deepEqual([latest.from, latest.until, latest.unit, latest.baseline], [from, until, 'thread', 'control']);
     assert.equal(latest.hypothesis, 'Updated');
     assert.equal((await register(env, { modelTest: null, arms: latest.arms }, 'ordinary')).status, 200);
@@ -242,11 +335,12 @@ describe('model comparisons', () => {
     assert.equal(x.summary.arms[0].replies, 1);
     assert.equal(x.summary.arms[0].perReply, result.usage.cost.total);
     assert.equal(x.summary.arms[0].requestedModel, candidate);
-    assert.equal(x.candidateFallback, undefined);
+    assert.equal(x.fallbacks, undefined);
+    assert.equal(x.others, undefined);
     env.DB.sqlite.prepare('UPDATE cogs_usage SET detail = ? WHERE detail = ?')
       .run(control + tag, candidate + tag);
     const list = await experimentsReport(env, url(), { now: end });
-    assert.equal(list.experiments.find((e) => e.id === experiment).candidateFallback, 'all');
+    assert.deepEqual(list.experiments.find((e) => e.id === experiment).fallbacks, [{ arm: 'candidate', how: 'all' }]);
     env.DB.sqlite.prepare('UPDATE cogs_usage SET detail = ? WHERE detail = ?')
       .run(candidate + tag, control + tag);
     const costs = await cogsReport(env, url('?experiments=arms&from=2027-01-01&to=2027-01-15'), { now: end });

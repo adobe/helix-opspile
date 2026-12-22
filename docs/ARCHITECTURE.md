@@ -4689,24 +4689,28 @@ Opus costs twice as much per token, and the experiment found it 2.2 times as muc
 draft; the experiments running beside the switch compare their arms at one model, from it on.
 
 **Scheduled model comparisons.** The admin team's **Compare models** on the Experiments page
-reserves a future window of up to 28 days against the deployed Claude profile. Only this action
-starts a test: registering an ordinary plan never routes traffic. The first version of a new
-plan with `modelTest` fixes the profiles, window, unit and arms. The insert refuses a window that
-overlaps another comparison (`src/modelruns.js`, [ModelRuns.tla](models/ModelRuns.tla)). An
-amendment changes only how it is judged. A fresh thread agent looks up the comparison once before
-it runs. Half the new threads by salted hash get the candidate, the rest the control. Existing
-agents and knowledge bases do not join. Both pins release at the exclusive end, and neither
-applies while AGENT_MODEL differs from the control. There is no automatic promotion.
+reserves a future window of up to 28 days for one or two candidates against the deployed Claude
+profile (`modelTest`: the `control` and its `candidates`, an arm each). Only this action starts a
+test: registering an ordinary plan never routes traffic. The first version of a new plan with
+`modelTest` fixes the profiles, window, unit and arms. The insert refuses a window that overlaps
+another comparison (`src/modelruns.js`, [ModelRuns.tla](models/ModelRuns.tla)). An amendment changes
+only how it is judged. A fresh thread agent looks up the comparison once before it runs. A salted
+hash splits the new threads equally: halves with one candidate, thirds with two, each candidate
+judged against the control in a scorecard of its own. Existing agents and knowledge bases do not
+join. Both pins release at the exclusive end, and neither applies while AGENT_MODEL differs from the
+control. There is no automatic promotion.
 
-Claude candidates use Messages; GPT candidates use Responses (`/openai/v1/responses`, text and
-tools only, `store: false`) on the same Bedrock runtime, region, gateway and credentials. The
-profile must match the control's geography. The catalog lists candidates, not account access.
-For an unlisted profile the admin supplies four flat token prices; GPT-6.3 Astra has both price
-tiers in `src/agent/model.js`. COGS uses the ledger's total cost where it has no token prices of
-its own. As above, an unavailable model falls back: check which profiles actually ran under the
-arms' totals. Pinned comparisons judge cost, tokens, tools, drafts and replies, not unpinned
-threads' activity or outcomes. The default is cost per reply with acceptance and tool errors as
-guardrails. As the Sonnet test showed, also review what the agents did before switching models.
+Claude candidates use Messages; GPT candidates use Responses (`/openai/v1/responses`, text and tools
+only, `store: false`) on the same Bedrock runtime, region, gateway and credentials. The profile must
+match the control's geography. The catalog lists candidates, not account access. `testModel` asks a
+profile once as an agent would, without the fallback, which says whether the account may use it. For
+an unlisted profile the admin supplies four flat token prices; GPT-6.3 Astra (both price tiers) and
+Claude 5.6, newer than the pinned pi-ai, are described in `src/agent/model.js`. COGS uses the
+ledger's total cost where it has no token prices of its own. As above, an unavailable model falls
+back: check which profiles actually ran under the arms' totals. Pinned comparisons judge cost,
+tokens, tools, drafts and replies, not unpinned threads' activity or outcomes. The default is cost
+per reply with acceptance and tool errors as guardrails. As the Sonnet test showed, also review what
+the agents did before switching models.
 
 **Changing AGENT_MODEL.** Every agent asks AGENT_MODEL at its next request, whatever model its
 session was started with (`askedModel`, `src/agent/arms.js`; a pinned arm's while its pins hold):

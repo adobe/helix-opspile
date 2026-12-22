@@ -50,11 +50,17 @@ const WORKERS_AI_MODELS = {
 // cache write kept for an hour costs twice the input, one kept for five minutes 1.25 times.
 // Keyed by the model's name without its Bedrock prefix (`us.anthropic.`) and version suffix.
 const BEDROCK_MODELS = {
+  'claude-opus-5-6': {
+    input: 4, output: 20, cache_read: 0.2, cache_write: 5, cache_write_1h: 8,
+  },
   'claude-opus-5-5': {
     input: 4, output: 20, cache_read: 0.2, cache_write: 5, cache_write_1h: 8,
   },
   'claude-opus-5': {
     input: 5, output: 25, cache_read: 0.5, cache_write: 6.25, cache_write_1h: 10,
+  },
+  'claude-sonnet-5-6': {
+    input: 2, output: 10, cache_read: 0.1, cache_write: 2.5, cache_write_1h: 4,
   },
   'claude-sonnet-5-5': {
     input: 2, output: 10, cache_read: 0.1, cache_write: 2.5, cache_write_1h: 4,

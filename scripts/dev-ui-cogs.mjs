@@ -13,6 +13,8 @@
 import { DIMENSIONS, DO_GB, isStock } from '../src/cogs/prices.js';
 import { HOUR_DAYS } from '../src/cogs/rollup.js';
 import { AGENT_EMAIL } from '../src/draftevents.js';
+import { modelRun } from '../src/modelruns.js';
+import { PREVIEW_MODEL } from './dev-ui-fixtures.mjs';
 import {
   assignedArm, CACHE, EXPERIMENTS, MODEL, PLAYBOOKS, PROMPT, QUIET, running, WRAPUP,
 } from '../src/experiments.js';
@@ -232,6 +234,37 @@ function seedPasts(bucket, rnd, pairs, now) {
   }), { customMetadata: { at } });
 }
 
+/**
+ * A model comparison that runs (src/modelruns.js), the deployed model against two candidates, for
+ * RUN_DAYS days so far: the threads the model experiment left out are pinned to its arms, and each
+ * arm's agents use its model.
+ */
+const RUN_DAYS = 7;
+const RUN = {
+  id: 'models-56',
+  models: { control: PREVIEW_MODEL, candidate: 'us.anthropic.claude-sonnet-5-6', 'candidate-2': 'us.openai.gpt-6.3-astra' },
+};
+const runPlan = (today) => ({
+  title: 'Three models: Opus, Sonnet 5.6 and Astra 6.3',
+  hypothesis: 'A candidate lowers cost per reply without reducing draft acceptance or increasing tool errors.',
+  from: new Date(today - RUN_DAYS * DAY_MS).toISOString(),
+  until: new Date(today + (28 - RUN_DAYS) * DAY_MS).toISOString(),
+  unit: 'thread',
+  arms: Object.entries(RUN.models).map(([id, label]) => ({ id, label })),
+  baseline: 'control',
+  primary: 'cost_per_reply',
+  secondary: [],
+  guardrails: [{ metric: 'acceptance', margin: 0.1 }, { metric: 'tool_error_rate', margin: 0.1 }],
+  mde: 0.2,
+  decision: 'Check that each candidate served its traffic. Adopt one only if its cost per reply falls and both guardrails hold.',
+  outcome: null,
+  conclusion: '',
+  modelTest: {
+    control: PREVIEW_MODEL,
+    candidates: [{ model: RUN.models.candidate }, { model: RUN.models['candidate-2'] }],
+  },
+});
+
 /** How long the agents' drafts have been counted, for the preview. */
 const DRAFT_DAYS = 40;
 
@@ -254,6 +287,10 @@ function seedDrafts(DB, rnd, now) {
     VALUES (?, ?, ?, ?)`);
   for (const key of pinned) {
     pin.run(key, MODEL.id, assignedArm(MODEL, key).id, MODEL.from);
+  }
+  const run = modelRun(RUN.id, runPlan(now));
+  for (const { thread } of threads.filter((t) => !pinned.has(t.thread))) {
+    pin.run(thread, RUN.id, assignedArm(run, thread).id, run.from);
   }
   const insert = DB.sqlite.prepare(`INSERT INTO draft_events (thread, draft, version, action, how,
       person, by_agent, origin, origin_agent, changed, org, team, at)
@@ -483,6 +520,12 @@ function seedRegister(DB, today) {
   const wrapup = JSON.parse(DB.sqlite.prepare(`SELECT plan FROM experiment_plans
     WHERE experiment = 'wrapup' AND version = 1`).get().plan);
   add.run('wrapup', 2, JSON.stringify({ ...wrapup, until: at(24) }), 'Extended for power: the cost per reply would find −45% by the end, and the plan means to find 20%.', at(0), 'dana@example.com');
+  const compared = runPlan(today);
+  add.run(RUN.id, 1, JSON.stringify({
+    ...compared,
+    metrics: Object.fromEntries([compared.primary, ...compared.guardrails.map((g) => g.metric)]
+      .map((m) => [m, metrics[m]])),
+  }), null, at(-RUN_DAYS - 1), 'dana@example.com');
   add.run('digest', 1, JSON.stringify({
     title: 'A morning digest of the threads waiting on the team',
     hypothesis: 'A digest of what waits each morning leaves fewer threads waiting on the team, at no more cost per reply.',
@@ -619,6 +662,23 @@ export function seedCogs(DB, now = Date.now(), bucket = null) {
         put('meter', 'bedrock', 'output_tokens', opus, org, team, messages * 1300);
         put('meter', 'bedrock', 'cache_read_tokens', opus, org, team, messages * 52000);
         put('meter', 'bedrock', 'cache_write_1h_tokens', opus, org, team, messages * 6100);
+      }
+      if (AGENTS.has(org) && i < RUN_DAYS) {
+        // The model comparison's threads: Sonnet takes more rounds, Astra fewer, at their prices
+        // (Astra's from the catalog, as COGS has none of its own).
+        for (const [arm, part, failing] of [['control', 0.3, 0.04], ['candidate', 0.36, 0.05], ['candidate-2', 0.24, 0.03]]) {
+          const m = messages * part;
+          const arms = `#${RUN.id}=${arm}`;
+          const tag = `${RUN.models[arm]}${arms}`;
+          if (arm === 'candidate-2') {
+            put('meter', 'bedrock', 'catalog_usd', tag, org, team, m * 0.035);
+          }
+          put('meter', 'bedrock', 'input_tokens', tag, org, team, m * 2400);
+          put('meter', 'bedrock', 'output_tokens', tag, org, team, m * 1300);
+          put('meter', 'bedrock', 'cache_read_tokens', tag, org, team, m * 52000);
+          put('meter', 'volume', 'tool_calls', arms, org, team, Math.round(m * 9));
+          put('meter', 'volume', 'tool_errors', arms, org, team, Math.round(m * 9 * failing));
+        }
       }
       if (AGENTS.has(org)) {
         // The thread agents: Claude on Bedrock (above), their Durable Objects and their browser.

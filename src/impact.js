@@ -889,8 +889,7 @@ export async function impactReport(env, url, { now = Date.now() } = {}) {
     const hi = Math.min(until, Date.parse(x.until));
     const inside = cases.filter((c) => c.start >= lo && c.start < hi);
     const base = x.default;
-    const other = x.arms.find((a) => a.id !== base);
-    if (other) {
+    for (const other of x.arms.filter((a) => a.id !== base)) {
       const clusterOf = (c) => (x.unit === 'channel' ? c.channel : c.org || c.entry);
       // An arm is a case's all along; a case in neither arm is left out.
       const fromOf = (c) => {

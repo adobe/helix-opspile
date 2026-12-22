@@ -13,7 +13,7 @@
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
 import { AMAZON_BEDROCK_MODELS } from '@earendil-works/pi-ai/providers/amazon-bedrock.models';
-import { createProvider } from '@earendil-works/pi-ai/models';
+import { createModels, createProvider } from '@earendil-works/pi-ai/models';
 import { AssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
 import { fitImages } from './images.js';
@@ -61,7 +61,25 @@ function astra(id, input, output, cacheRead, cacheWrite) {
   };
 }
 
+// Claude 5.6, not in the pinned pi-ai catalog either. pi-ai 1.11 describes each as its 5.5 but for
+// the id and name (limits, thinking levels, prices), and `agents` does not take that pi-ai yet:
+// https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-6.html
+const NEWER = [
+  ['claude-opus-5-6', 'claude-opus-5-5', 'Claude Opus 5.6'],
+  ['claude-sonnet-5-6', 'claude-sonnet-5-5', 'Claude Sonnet 5.6'],
+];
+const CLAUDE = {
+  ...Object.fromEntries(NEWER.map(([id, like, name]) => [
+    id, { ...ANTHROPIC_MODELS[like], id, name },
+  ])),
+  ...ANTHROPIC_MODELS,
+};
+
 const bedrock = {
+  ...Object.fromEntries(['us', 'global'].flatMap((geo) => NEWER.map(([id, like, name]) => {
+    const profile = `${geo}.anthropic.${id}`;
+    return [profile, { ...AMAZON_BEDROCK_MODELS[`${geo}.anthropic.${like}`], id: profile, name }];
+  }))),
   ...AMAZON_BEDROCK_MODELS,
   'global.openai.gpt-6.3-astra': astra('global.openai.gpt-6.3-astra', 8, 40, 0.4, 10),
   'us.openai.gpt-6.3-astra': astra('us.openai.gpt-6.3-astra', 8.8, 44, 0.44, 11),
@@ -106,7 +124,7 @@ export function catalogEntry(bedrockId) {
   const id = String(bedrockId || '')
     .replace(/^(?:[a-z]{2,6}\.)?anthropic\./, '')
     .replace(/-v\d+(?::\d+)?$/, '');
-  return ANTHROPIC_MODELS[id] || null;
+  return CLAUDE[id] || null;
 }
 
 /**
@@ -256,9 +274,12 @@ function textOnly(context) {
  * for none); `model()`, a Bedrock model id to ask instead of the session's, or null
  * (src/agent/arms.js `askedModel`). That model is asked as itself (its prices and limits, and
  * pi-ai drops the other model's thinking from the history), and a model that cannot be used falls
- * back to the session's (`fallbackStream`), for UNUSABLE_MS, logged.
+ * back to the session's (`fallbackStream`), for UNUSABLE_MS, logged; without `fallback`, its
+ * failure is the answer (`testModel`).
  */
-export function armApi(api, { env = {}, retention, model } = {}) {
+export function armApi(api, {
+  env = {}, retention, model, fallback = true,
+} = {}) {
   if (!retention && !model) {
     return api;
   }
@@ -269,16 +290,20 @@ export function armApi(api, { env = {}, retention, model } = {}) {
     const opts = keep(options);
     const choice = model?.();
     const id = choice?.id || choice;
-    if (!id || id === base.id || !usable(id)) {
+    if (!id || id === base.id || (fallback && !usable(id))) {
       return api[method](base, context, opts);
     }
     const target = agentModel(env, id, choice.cost);
+    const ask = () => (responses(id)
+      ? openai[method](target, textOnly(context), {
+        ...opts, sessionId: undefined, apiKey: env.BEDROCK_API_KEY, headers: authHeaders(env),
+      })
+      : api[method]({ ...target, baseUrl: base.baseUrl }, context, opts));
+    if (!fallback) {
+      return ask();
+    }
     return fallbackStream(
-      () => (responses(id)
-        ? openai[method](target, textOnly(context), {
-          ...opts, sessionId: undefined, apiKey: env.BEDROCK_API_KEY, headers: authHeaders(env),
-        })
-        : api[method]({ ...target, baseUrl: base.baseUrl }, context, opts)),
+      ask,
       () => api[method](base, context, opts),
       (error) => {
         unusable.set(id, Date.now() + UNUSABLE_MS);
@@ -309,7 +334,7 @@ export function offeredModels(env) {
   const profile = /^((?:[a-z]{2,6}\.)?anthropic\.)/.exec(String(env.AGENT_MODEL));
   const ids = new Set([env.AGENT_MODEL]);
   if (profile) {
-    for (const id of Object.keys(ANTHROPIC_MODELS).filter((k) => k.startsWith('claude-'))) {
+    for (const id of Object.keys(CLAUDE).filter((k) => k.startsWith('claude-'))) {
       ids.add(`${profile[1]}${id}`);
     }
   }
@@ -321,7 +346,7 @@ export function offeredModels(env) {
  * secrets. `cacheRetention` and `model`, functions, pick each request's prompt cache retention
  * and model (`armApi`).
  */
-export function agentProvider(env, { cacheRetention, model } = {}) {
+export function agentProvider(env, { cacheRetention, model, fallback } = {}) {
   return createProvider({
     id: PROVIDER,
     name: 'Amazon Bedrock via AI Gateway',
@@ -334,9 +359,49 @@ export function agentProvider(env, { cacheRetention, model } = {}) {
       },
     },
     models: offeredModels(env),
-    api: armApi(fittingApi(anthropicMessagesApi()), { env, retention: cacheRetention, model }),
+    api: armApi(fittingApi(anthropicMessagesApi()), {
+      env, retention: cacheRetention, model, fallback,
+    }),
   });
 }
 
 /** The model reference new sessions start with. */
 export const modelRef = (env) => ({ provider: PROVIDER, id: env.AGENT_MODEL });
+
+const TEST_TIMEOUT_MS = 60 * 1000;
+
+/**
+ * Asks the model `id` once, as an agent's request asks it (its API, thinking, a tool, the one-hour
+ * cache) with nothing of a customer's in it, to learn whether this account may use it before any
+ * thread does: `{ model, ok, tool, ms, usage }`, `tool` whether it called the tool it was told to,
+ * or the provider's `error`. Its own failure, never another model's answer.
+ */
+export async function testModel(env, id, { cost = null, now = Date.now } = {}) {
+  const models = createModels();
+  models.setProvider(agentProvider(env, {
+    cacheRetention: () => 'long', model: () => ({ id, cost }), fallback: false,
+  }));
+  const started = now();
+  const answer = await models.completeSimple(models.getModel(PROVIDER, env.AGENT_MODEL), {
+    systemPrompt: 'You check that a service answers. Use the tool you are given.',
+    messages: [{ role: 'user', content: 'Call the status tool once, for the service "example".', timestamp: started }],
+    tools: [{
+      name: 'status',
+      description: 'Reads the status of a service.',
+      parameters: {
+        type: 'object',
+        properties: { service: { type: 'string', description: 'The service\'s name' } },
+        required: ['service'],
+      },
+    }],
+  }, { reasoning: 'medium', maxTokens: 4000, signal: AbortSignal.timeout(TEST_TIMEOUT_MS) });
+  const ok = !['error', 'aborted'].includes(answer.stopReason);
+  return {
+    model: id,
+    ok,
+    tool: answer.content.some((c) => c.type === 'toolCall' && c.name === 'status'),
+    ms: now() - started,
+    usage: answer.usage,
+    ...(ok ? {} : { error: String(answer.errorMessage || answer.stopReason).slice(0, 1000) }),
+  };
+}
