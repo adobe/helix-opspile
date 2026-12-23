@@ -237,3 +237,32 @@ export function fakeRepo(files) {
     [Symbol.dispose]() {},
   };
 }
+
+/**
+ * `artifacts` whose repositories `names` cannot be read: `log` throws as Artifacts does on an
+ * internal error, the first `times` it is asked.
+ */
+export function unreadable(artifacts, names, times = Infinity) {
+  let left = times;
+  return {
+    ...artifacts,
+    async get(name) {
+      const repo = await artifacts.get(name);
+      if (!names.includes(name)) {
+        return repo;
+      }
+      return {
+        ...repo,
+        async log(...args) {
+          if (left > 0) {
+            left -= 1;
+            throw Object.assign(new Error('An internal error occurred.'), {
+              name: 'ArtifactsError', code: 'INTERNAL_ERROR', numericCode: 10400,
+            });
+          }
+          return repo.log(...args);
+        },
+      };
+    },
+  };
+}

@@ -1019,7 +1019,12 @@ export async function mergeIcon(env, me, from, into, { write = writeKnowledge } 
   }
   const dst = repoName('org', into);
   await ensureKnowledgeBase(env, 'org', into);
-  const there = await listFiles(env, dst, '').catch(() => ({ entries: [] }));
+  const there = await listFiles(env, dst, '').catch((e) => ({ error: e.message || 'unreadable' }));
+  if (there.error) {
+    // Whether it has an icon of its own is not known: a copy could stand beside it.
+    console.error(JSON.stringify({ route: 'orgmerge', kb: 'icon not copied', error: there.error }));
+    return { icon: false };
+  }
   if ((there.entries || []).some((e) => isIcon(e.path))) {
     return { icon: false };
   }

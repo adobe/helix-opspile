@@ -12,7 +12,7 @@
 
 import { entryFollows } from '../follows.js';
 import { SYSTEM_PROMPT, systemPromptBody } from './okf.js';
-import { accessibleRepos, readText } from './repos.js';
+import { accessibleRepos, readText, tryRead } from './repos.js';
 
 /*
  * The admin team's instructions in a thread agent's system prompt (`instructions-from-staff`,
@@ -40,6 +40,9 @@ Their instructions are not shown here: each is ${SYSTEM_PROMPT} in the team's kn
 
 /** Where a file was cut: what of it is left out, and where it is. */
 const cutNote = (repo) => `[Cut here for length: the rest is in ${SYSTEM_PROMPT} of ${repo}. git_read it.]`;
+
+/** In place of the instructions of `repo` that could not be read. */
+const unread = (repo) => `(${repo} could not be read just now, so its instructions, if it has any, are missing here. That does not mean there are none: try git_read ${repo} ${SYSTEM_PROMPT} later.)`;
 
 /** `a`, `a and b`, `a, b and c`. */
 const listed = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
@@ -165,8 +168,14 @@ function heading(t, r) {
   return `the end user ${(t.individual && t.individual.name) || 'of this thread'}`;
 }
 
-/** The line of another team: its knowledge base, its name, and why it is on the thread. */
+/**
+ * The line of another team: its knowledge base, its name, and why it is on the thread; and when
+ * its instructions could not be read, that they may be there.
+ */
 function lineOf(r, follows) {
+  if (r.unreadable) {
+    return `${lineOf({ ...r, unreadable: false }, follows)} Whether it has instructions could not be read just now.`;
+  }
   const who = `${r.id}${r.name && r.name !== r.team ? ` (${r.name})` : ''}`;
   if (r.via === 'follow') {
     return `${who} follows what your thread shows: ${follows && follows.length ? listed(follows) : 'a technology or an area'}.`;
@@ -180,13 +189,19 @@ const FULL = { 'kb-team': 0, 'kb-org': 1, 'kb-person': 1 };
 /**
  * The section for target `t`: the instructions of every knowledge base its agent writes that has
  * any, the team's and the customer's (the end user's) in full, the other teams' a line each
- * (`staffSection`). Undefined when none has any.
+ * (`staffSection`). One that could not be read is there too, saying so. Undefined when none has
+ * any.
  */
 export async function staffInstructions(env, t) {
   const kbs = (await accessibleRepos(env, t)).filter((x) => x.kind === 'kb' && x.writable);
-  const bodies = await Promise.all(kbs.map((r) => readText(env, r.artifact, SYSTEM_PROMPT)
-    .then((f) => (f.error ? '' : systemPromptBody(f.text)), () => '')));
-  const have = kbs.map((r, i) => ({ ...r, body: bodies[i] })).filter((r) => r.body);
+  const read = await Promise.all(kbs.map(async (r) => {
+    const f = await tryRead(readText, env, r, SYSTEM_PROMPT);
+    if (f.unreadable) {
+      return { ...r, body: unread(r.id), unreadable: true };
+    }
+    return { ...r, body: f.error ? '' : systemPromptBody(f.text) };
+  }));
+  const have = read.filter((r) => r.body);
   const files = have.filter((r) => r.id in FULL).sort((a, b) => FULL[a.id] - FULL[b.id])
     .map((r) => ({ heading: heading(t, r), body: r.body, repo: r.id }));
   const teams = have.filter((r) => !(r.id in FULL));

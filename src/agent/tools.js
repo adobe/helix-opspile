@@ -112,7 +112,7 @@ import { imageSize, tooLargeImage, MAX_IMAGE_SIDE } from './images.js';
 import { MAX_PEOPLE, requestedNote, requestMembership } from './membership.js';
 import { invitedNote } from '../invite.js';
 import {
-  accessibleRepos, commitLog, grepFiles, listFiles, readText,
+  accessibleRepos, commitLog, grepFiles, listFiles, readText, tryRead,
 } from './repos.js';
 import { MAX_SOURCES } from '../sources.js';
 import {
@@ -171,6 +171,11 @@ import { partnerDomains, withoutPartners } from '../partners.js';
  */
 
 const MAX_INDEX = 8000;
+
+/** What the `knowledge` section has in place of an index.md that could not be read. */
+const UNREAD_KB = '(Could not be read just now. That does not mean it is empty: do not write it anew from what seems to be missing; try git_ls or git_read later.)';
+/** What the `stack-drawing` section says when stack.md could not be read. */
+const UNREAD_STACK = `kb-org's ${STACK_PATH} could not be read just now. That does not mean there is no drawing: do not draw it anew; try git_read kb-org ${STACK_PATH} later.`;
 
 const ORG_TYPE = {
   customer: 'Customer', partner: 'Partner', vendor: 'Vendor', internal: 'Internal', public: 'Public',
@@ -360,11 +365,15 @@ async function customerTech(env, t, now = new Date()) {
 
 /**
  * What the agent is told about the customer's stack drawing: its parts by layer and its flows,
- * with the hash draw_stack takes as `base`, or that there is none; the technologies Clef saw in
+ * with the hash draw_stack takes as `base`, that there is none, or only that it could not be read
+ * (`file.unreadable`, tryRead's: what it lacks is not known then); the technologies Clef saw in
  * the customer's recent threads that no part is (`seen`, `[{ tech, name, n }]`, customerTech),
  * and the parts none of them showed.
  */
 export function stackNote(file, seen = [], moves = {}) {
+  if (file.unreadable) {
+    return UNREAD_STACK;
+  }
   const lines = [];
   let drawn = new Set();
   if (file.error) {
@@ -939,8 +948,9 @@ export function opspileExtension(ctx) {
       // The ones it writes: the other teams' it reads are listed under repositories.
       for (const r of (await accessibleRepos(env, t)).filter((x) => x.kind === 'kb' && x.writable)) {
         // eslint-disable-next-line no-await-in-loop
-        const index = await readText(env, r.artifact, 'index.md').catch(() => ({ error: 'unreadable' }));
-        const body = index.error ? '(empty so far)' : index.text.slice(0, MAX_INDEX);
+        const index = await tryRead(readText, env, r, 'index.md');
+        const none = index.unreadable ? UNREAD_KB : '(empty so far)';
+        const body = index.error ? none : index.text.slice(0, MAX_INDEX);
         parts.push(`## ${r.id}: ${r.what}\n${body}`);
       }
       return parts.join('\n\n');
@@ -964,7 +974,7 @@ export function opspileExtension(ctx) {
         return '';
       }
       const [file, seen, names, moves] = await Promise.all([
-        readText(env, org.artifact, STACK_PATH, { full: true }).catch(() => ({ error: 'unreadable' })),
+        tryRead(readText, env, org, STACK_PATH, { full: true }),
         customerTech(env, t),
         techNames(env, t.team),
         techMoves(env),
@@ -1014,7 +1024,7 @@ export function opspileExtension(ctx) {
       replay: 'safe',
       async execute(args) {
         const r = await repo(args.repo);
-        const res = await listFiles(env, r.artifact, args.path || '', { recursive: Boolean(args.recursive) });
+        const res = await tryRead(listFiles, env, r, args.path || '', { recursive: Boolean(args.recursive) });
         if (res.error) {
           return fail(res.error);
         }
@@ -1039,7 +1049,7 @@ export function opspileExtension(ctx) {
       replay: 'safe',
       async execute(args) {
         const r = await repo(args.repo);
-        const res = await readPages(env, r.artifact, args);
+        const res = await tryRead(readPages, env, r, args);
         if (res.error) {
           return fail(res.error);
         }
@@ -1057,7 +1067,7 @@ export function opspileExtension(ctx) {
       replay: 'safe',
       async execute(args) {
         const r = await repo(args.repo);
-        const res = await grepFiles(env, r.artifact, args.pattern, args.path || '');
+        const res = await tryRead(grepFiles, env, r, args.pattern, args.path || '');
         if (res.error) {
           return fail(res.error);
         }
@@ -1077,7 +1087,10 @@ export function opspileExtension(ctx) {
       replay: 'safe',
       async execute(args) {
         const r = await repo(args.repo);
-        const { commits } = await commitLog(env, r.artifact, args.limit || 20);
+        const { commits, error } = await tryRead(commitLog, env, r, args.limit || 20);
+        if (error) {
+          return fail(error);
+        }
         if (!commits.length) {
           return text('(no commits yet)');
         }
@@ -1228,7 +1241,10 @@ export function opspileExtension(ctx) {
           return fail(NOT_ON_TEAM);
         }
         const t = await ctx.target();
-        const old = await readText(env, r.artifact, STACK_PATH, { full: true }).catch(() => ({ error: 'unreadable' }));
+        const old = await tryRead(readText, env, r, STACK_PATH, { full: true });
+        if (old.unreadable) {
+          return fail(`Whether there is a drawing already is not known: ${old.error} Nothing was written.`);
+        }
         if (!old.error && !args.base) {
           return fail(`kb-org has a stack drawing already: read it (git_read kb-org ${STACK_PATH}), then draw it again with its hash as base. Nothing was written.`);
         }
@@ -3069,11 +3085,14 @@ function customerIconTool(ctx, chatIn) {
         return fail('customer_icon is only for a customer\'s knowledge base: this conversation is about another.');
       }
       const slug = t.org;
-      const listed = await listFiles(env, r.artifact, '').catch(() => ({ entries: [] }));
+      const listed = await tryRead(listFiles, env, r, '');
       const icons = (listed.entries || []).filter((e) => e.type !== 'tree' && isIcon(e.path));
       const action = String(args.action || '');
       console.log(JSON.stringify({ route: 'agent', action: 'customer_icon', what: action }));
       if (action === 'show') {
+        if (listed.unreadable) {
+          return fail(listed.error);
+        }
         return text(await iconText(env, slug, icons[0] || null));
       }
       if (action === 'find') {
@@ -3091,6 +3110,10 @@ function customerIconTool(ctx, chatIn) {
       }
       if (!c.write) {
         return fail(NOT_ON_TEAM);
+      }
+      if (listed.unreadable) {
+        // Which icon files there are is not known: a set would leave another kind's beside its own.
+        return fail(`${listed.error} Nothing was changed.`);
       }
       const asked = `asked by ${c.by} on the knowledge base's page`;
       const line = (m, fallback) => String(m || '').split('\n')[0].trim().slice(0, 200) || fallback;

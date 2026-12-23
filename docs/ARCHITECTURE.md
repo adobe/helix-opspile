@@ -419,7 +419,8 @@ the org kept (one of the same name there stays the kept org's), and the entries 
 that the kept org's has not are copied over as the person merging (a path both have stays in the
 merged org's, for a dream or a person to reconcile). An icon of its knowledge base that the kept
 org now shows is copied into the kept org's knowledge base too, which makes it the kept org's own
-(`mergeIcon`; "A customer's own icon"). The merged org leaves the lists (orgs, knowledge
+(`mergeIcon`; "A customer's own icon"), unless that knowledge base cannot be read just then: it may
+have an icon already. The merged org leaves the lists (orgs, knowledge
 bases); its knowledge base stays in Artifacts. Undoing a merge (on the kept org's page) moves its
 channels back and gives it its row again; what moved with it stays. Anyone on a team who sees one of
 the two (the customers its teams own) sees the pair too and asks the admin team for the merge (`POST
@@ -1716,6 +1717,17 @@ two shares and 30 followers). Only people write them,
 whoever may edit the knowledge base, in its **Knowledge base** section: agents' writes to `systemprompt.md` are refused, so a
 prompt injection cannot change what later agents are told.
 
+**A repository that cannot be read** is not an empty one. The agent's reads go through `tryRead`
+(src/agent/repos.js), which tells what is not there (an empty repository, one that does not exist,
+a missing file) from a read that failed, and logs that one (`{ route: 'agent', kb: 'read', repo,
+error }`). The `knowledge` section then says of that knowledge base, `stack-drawing` of the drawing
+and `instructions-from-staff` of the instructions that they could not be read just now, instead of
+"(empty so far)", "no stack.md yet" or nothing, and that the agent must not write them anew.
+`draw_stack` and `customer_icon` (but for `find`) refuse, writing nothing, and the git tools' error
+names the repository and says that it is not known to be empty. The sections are rendered again
+before each model request, and pi patches those that changed, so the note is gone with the first
+request after the repository is back.
+
 **Stack drawing.** A customer's knowledge base may have a `stack.md` at its root (a concept of
 type `Stack Drawing`, src/stack.js; a `Tech Stack` concept is one platform's setup, in
 `tech-stack/`, which a part's Note may link to): how their site is put together, as Markdown that reads as it
@@ -1747,7 +1759,8 @@ The agents are told to keep it current: every turn's system prompt has a `stack-
 section with the drawing's parts by layer and its hash (the `base` for `draw_stack`), or that
 there is none, the technologies Clef saw in the customer's channel threads of the last 90 days
 (`thread_tech`, at 0.8 or above, with how many threads showed each) that no part is, and the
-parts none of them showed (retired, or only not talked about); the prompt asks them to draw it once they know what serves the customer's
+parts none of them showed (retired, or only not talked about); when the file could not be read, only
+that (above); the prompt asks them to draw it once they know what serves the customer's
 pages, and again in the same turn a thread shows a part, flow or change it lacks, only from what
 someone said or showed. The day-later wrap-up asks again.
 

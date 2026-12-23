@@ -30,7 +30,7 @@
    Code (compared with this model; `npm run models -- --stamp ConceptEdit` after comparing):
      src/agent/pages.js pageOf 619ab7a0
      src/agent/pages.js readPages 64496d32
-     src/agent/repos.js readText 46a29453
+     src/agent/repos.js readText 3c5610c4
      src/agent/kbwrite.js apply 30f1adb0
      src/agent/shrink.js droppedEnd e813bfdd
      src/agent/shrink.js shrinkProblem 11f58570

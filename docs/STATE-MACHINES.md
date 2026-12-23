@@ -1220,7 +1220,8 @@ was stuck in goes with it.
 `src/stack.js`). Whether the file exists is the state; its `generated` stamp says who drew it last
 and when. The first drawing is a create (refused when one appeared meanwhile); every later one
 names the `base` it was drawn from, so an agent never draws over a colleague's or a person's newer
-one unseen. A write that cannot be drawn is refused, so `drawn` always parses. Deleting the file
+one unseen; nor does it draw while the file cannot be read, which is not none. A write that cannot
+be drawn is refused, so `drawn` always parses. Deleting the file
 in the editor goes back to none; the inbox then draws nothing. `org_stacks` follows every write
 of the file (its parts, or `[]`); one missing is filled in by the cron. The inbox keeps an
 answer of `GET /api/kb/stack` for a minute (`stackOf`, `ui/inbox.js`).
