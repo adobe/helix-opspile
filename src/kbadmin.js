@@ -11,7 +11,7 @@
  */
 
 import {
-  agentChannels, agentStates, setAgent, setTeamDefault, teamDefault,
+  agentChannels, agentStates, setAgent, setAgents, setTeamDefault, teamDefault, unsetAgents,
 } from './agent/enabled.js';
 import { isAgentTool } from './agent/agenttools.js';
 import { isCanonicalPath, pathOwner, writeKnowledge } from './agent/kbwrite.js';
@@ -334,7 +334,7 @@ const agentsConfigured = (env) => Boolean(env.AGENTS && env.AGENT_MODEL);
  * once (`host`, `product`; `may`, whether `me` opens it on the Portal page: the admin team and
  * the managers of the team it is delegated to; `delegated`, whether it is delegated to `team`,
  * the knowledge base's). A standalone portal's channels are of no app. When the portal does not
- * answer, nothing is grouped and `warning` says so.
+ * answer, nothing is grouped, `failed` is set and `warning` says so.
  */
 async function portalApps(env, me, rows, team) {
   const none = { of: new Map(), apps: [], warning: null };
@@ -347,7 +347,7 @@ async function portalApps(env, me, rows, team) {
     console.error(JSON.stringify({
       route: 'kb', kb: 'portal-apps', error: res.error || 'no answer',
     }));
-    return { ...none, warning: 'Portal channels are not grouped by app: the portal did not answer.' };
+    return { ...none, failed: true, warning: 'Portal channels are not grouped by app: the portal did not answer.' };
   }
   const ids = new Set(rows.filter((r) => r.source === 'portal').map((r) => r.channel_id));
   const listed = res.channels || [];
@@ -374,14 +374,13 @@ async function portalApps(env, me, rows, team) {
 }
 
 /**
- * GET /api/kb/channels?repo=: the channels whose threads this knowledge base learns from (a
- * team's: the team's channels; a customer's: theirs, in every team), newest first, each with
- * its agent's state and whether `me` may switch it (the admin team, and managers of the team
- * that owns the channel). Ignored channels are left out; alert channels have no agents. A
- * channel with conversations and alerts (an alert bot's threads, src/alertbots.js, in a channel
+ * The channels whose threads knowledge base `base` learns from (a team's: the team's channels; a
+ * customer's: theirs, in every team), newest first, each once: a channel being re-filed has
+ * threads in two places for a while, and its latest place counts. Ignored channels are left out.
+ * A channel with conversations and alerts (an alert bot's threads, src/alertbots.js, in a channel
  * the rules make a conversation) is a conversation channel, whichever posted last.
  */
-async function channels(env, me, base) {
+async function channelRows(env, base) {
   const column = base.kind === 'team' ? 'team' : 'org';
   const { results } = await env.DB.prepare(`SELECT t.source, t.channel_id, t.team, t.org,
       CASE WHEN MAX(t.kind = 'channel') = 1 THEN 'channel' ELSE MAX(t.kind) END AS kind,
@@ -394,9 +393,17 @@ async function channels(env, me, base) {
     WHERE t.${column} = ? AND t.kind != 'ignore'
     GROUP BY t.source, t.tenant, t.channel_id, t.team, t.org
     ORDER BY latest DESC`).bind(base.slug).all();
-  // A channel being re-filed has threads in two places for a while: its latest place counts.
   const seen = new Set();
-  const rows = (results || []).filter((r) => !seen.has(r.channel_id) && seen.add(r.channel_id));
+  return (results || []).filter((r) => !seen.has(r.channel_id) && seen.add(r.channel_id));
+}
+
+/**
+ * GET /api/kb/channels?repo=: the channels whose threads this knowledge base learns from
+ * (`channelRows`), each with its agent's state and whether `me` may switch it (the admin team,
+ * and managers of the team that owns the channel). Alert channels have no agents.
+ */
+async function channels(env, me, base) {
+  const rows = await channelRows(env, base);
   const [states, byDefault, portal] = await Promise.all([
     agentStates(env, rows.map((r) => r.channel_id), {
       // Alert channels have no agents: their team's default does not turn them on.
@@ -470,6 +477,58 @@ async function switchAgent(env, me, body) {
 }
 
 /**
+ * PUT /api/kb/agent `{ repo, app, enabled }`: switches the thread agents of portal app `app`'s
+ * channels (by its host ID) in knowledge base `repo` on or off, all at once, as their switches
+ * would one by one. A channel already so is left alone, so one that follows its team's default
+ * keeps following it. `{ repo, app, reset: true }` forgets who switched them instead: they all
+ * follow their team's default again. Only the channels `me` may switch change (the admin team's;
+ * the managers of a channel's team); the others are counted in `skipped`, never named. Alert
+ * channels are no app's here, as they have no agents.
+ */
+async function switchApp(env, me, body) {
+  const app = String(body.app || '');
+  const reset = body.reset === true;
+  if (!app || (reset ? body.enabled !== undefined : typeof body.enabled !== 'boolean')) {
+    return json({ error: 'give an app, and enabled: true or false, or reset: true' }, 400);
+  }
+  const base = await knownRepo(env, String(body.repo || ''));
+  if (!base || !await mayRead(env, me, base)) {
+    return json({ error: 'no such knowledge base' }, 404);
+  }
+  const rows = (await channelRows(env, base))
+    .filter((r) => r.source === 'portal' && r.kind === 'channel');
+  const portal = await portalApps(env, me, rows, null);
+  if (portal.failed) {
+    return json({ error: 'The portal did not answer, so its app\'s channels are unknown. Try again.' }, 502);
+  }
+  const of = rows.filter((r) => portal.of.get(r.channel_id)?.app === app);
+  if (!of.length) {
+    return json({ error: 'no such app' }, 404);
+  }
+  const mine = of.filter((r) => managesTeam(me, r.team));
+  if (!mine.length) {
+    return json({ error: 'Only the admin team and the managers of these channels\' teams can switch them.' }, 403);
+  }
+  const states = await agentStates(env, mine.map((r) => r.channel_id), {
+    teams: new Map(mine.map((r) => [r.channel_id, r.team])),
+  });
+  const todo = mine.map((r) => r.channel_id).filter((id) => (reset ? states.get(id).set
+    : states.get(id).enabled !== body.enabled));
+  if (reset) {
+    await unsetAgents(env, todo);
+  } else {
+    await setAgents(env, todo, body.enabled, me.name || me.email);
+  }
+  const counts = {
+    changed: todo.length, unchanged: mine.length - todo.length, skipped: of.length - mine.length,
+  };
+  console.log(JSON.stringify({
+    route: 'kb', action: 'agent', repo: base.repo, app, ...(reset ? { reset } : { enabled: body.enabled }), ...counts,
+  }));
+  return json({ ok: true, app, ...counts });
+}
+
+/**
  * GET /api/kb/stack?org=: the customer's stack drawing (`stack.md` of its knowledge base,
  * src/stack.js) as the inbox draws it, `{ org, repo, path, hash, drawing, by, at, may }`;
  * `drawing` is null while it has none, `error` says why one cannot be drawn. For whoever may
@@ -514,7 +573,8 @@ export async function kbAdmin(request, env, url, me) {
     return listBases(env, me);
   }
   if (url.pathname === '/api/kb/agent' && request.method === 'PUT') {
-    return switchAgent(env, me, await request.json().catch(() => ({})));
+    const body = await request.json().catch(() => ({}));
+    return body.app ? switchApp(env, me, body) : switchAgent(env, me, body);
   }
   // The agents' MCP servers of a knowledge base's team or customer (src/mcpadmin.js).
   const servers = await mcpAdmin(request, env, url, me);

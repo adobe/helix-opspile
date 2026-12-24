@@ -1852,6 +1852,14 @@ organizations follow. Each row is titled with its organization's name as its mem
 A portal that fails leaves the rows ungrouped, with a note above them saying so; the portal's own
 error goes only to the log. A row missing from a full list (the portal lists its first 500
 channels) stays ungrouped with a note too.
+Whoever may switch some of an app's organizations has three buttons on its group, after a
+question: **Turn all on** and **Turn all off** switch those whose agent is not so already (a row
+each in `agent_channels`, in one batch; a channel that follows its team's default and is already
+so stays following it), **Reset to default** deletes their rows, so they follow their team's
+default again (`PUT /api/kb/agent { repo, app, enabled }` or `{ repo, app, reset: true }`). Only
+the app's organizations in that knowledge base change, and only those of teams the caller
+manages; the others are counted (`skipped`), not named. A portal that fails changes nothing
+(`502`), since which channels are the app's is unknown then.
 The per-channel switches of MCP servers and tools name the app too, and their filter finds it.
 
 **MCP servers.** **Tools and MCP servers** lists a knowledge base's **MCP
