@@ -20,7 +20,7 @@ import {
 import { NO_RUNTIMES, NO_RUNTIMES_TOOLS } from '../src/agent/tools.js';
 import { IMAGES, toolNames } from '../scripts/computer-images.mjs';
 import { d1 } from './d1.js';
-import { fakeRepo } from './fakes.js';
+import { fakeRepo, quiet, unreadable } from './fakes.js';
 
 // Made-up teams, customers and ids only.
 const THREAD = 'slack:E1:C1:1792584000.000100';
@@ -133,6 +133,21 @@ Their instructions are not shown here: each is systemprompt.md in the team's kno
     // Without the thread's follows (a knowledge-base agent's), only the shares.
     const kb = await staffInstructions(inbox(), { team: 'helix', org: 'acme' });
     assert.doesNotMatch(kb, /Other teams/);
+  });
+
+  it('says which could not be read, rather than nothing', async () => {
+    const e = inbox();
+    e.ARTIFACTS = unreadable(e.ARTIFACTS, ['kb-org-acme', 'kb-team-sites']);
+    const text = await quiet(() => staffInstructions(e, TARGET));
+    assert.match(text, /## For the ops team helix\n\nSign drafts as the Helix team\.\n\n## For the customer acme\n\n\(kb-org could not be read just now, so its instructions, if it has any, are missing here\. That does not mean there are none: try git_read kb-org systemprompt\.md later\.\)/);
+    assert.match(text, /^- kb-team-sites \(Sites\): your channel is shared with it, .* Whether it has instructions could not be read just now\.$/m);
+    assert.equal((text.match(/could not be read/g) || []).length, 2);
+    // An empty repository, one without the file and one that does not exist have none.
+    const { DB } = e;
+    for (const repos of [{ 'kb-team-helix': {}, 'kb-org-acme': {} }, { 'kb-team-helix': { 'index.md': 'x' } }]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.equal(await staffInstructions({ DB, ARTIFACTS: artifacts(repos) }, { team: 'helix', org: 'acme' }), undefined);
+    }
   });
 
   it('stays within STAFF_CHARS with every team\'s file as long as they are now', async () => {

@@ -169,6 +169,37 @@ async function withRepo(env, artifact, fn) {
   }
 }
 
+/** Whether `e` says that there is no such repository (Artifacts' NOT_FOUND, 10200). */
+const noSuchRepo = (e) => /\b(NOT_FOUND|10200)\b/.test(`${e?.code} ${e?.message}`);
+
+/**
+ * A read of repository `r` (`{ id, artifact }`, of accessibleRepos) for the agent, by one of the
+ * functions below: `read(env, r.artifact, ...args)`. They answer `{ error }` for what is not there
+ * and throw when the repository cannot be read; here that is an answer too, `{ error, unreadable:
+ * true }`, logged, so that no caller takes it for an empty repository or a missing file. A
+ * repository that does not exist has nothing in it: an `{ error }` as a missing file's.
+ */
+export async function tryRead(read, env, r, ...args) {
+  if (!env.ARTIFACTS) {
+    return { error: `there is no repository ${r.id} yet` };
+  }
+  try {
+    return await read(env, r.artifact, ...args);
+  } catch (e) {
+    if (noSuchRepo(e)) {
+      return { error: `there is no repository ${r.id} yet` };
+    }
+    const error = String(e?.message || e);
+    console.error(JSON.stringify({
+      route: 'agent', kb: 'read', repo: r.artifact, error,
+    }));
+    return {
+      error: `${r.id} could not be read just now (${error}). This does not mean that it is empty or that the file is missing: try again later, and do not write it anew.`,
+      unreadable: true,
+    };
+  }
+}
+
 const cleanPath = (path) => String(path || '').replace(/^\/+|\/+$/g, '');
 
 /** The head commit of a repo, or null when it has none yet. */
@@ -327,7 +358,7 @@ export async function readText(env, artifact, path, { full = false, hash = null 
   return withRepo(env, artifact, async (repo) => {
     if (hash) {
       const blob = /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(hash)
-        ? await repo.readBlob(hash).catch(() => null) : null;
+        ? await repo.readBlob(hash) : null;
       if (!blob) {
         return { error: `no version ${String(hash).slice(0, 12)} of ${cleanPath(path)}: read it again without hash` };
       }

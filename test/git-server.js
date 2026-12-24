@@ -160,7 +160,12 @@ export async function gitServer() {
           }) : [];
         },
         async readBlob(hash) {
-          return new Blob([execFileSync('git', ['-C', bare(name), 'cat-file', 'blob', hash])]);
+          // As Artifacts answers: null for an object it does not have.
+          try {
+            return new Blob([execFileSync('git', ['-C', bare(name), 'cat-file', 'blob', hash], { stdio: 'pipe' })]);
+          } catch {
+            return null;
+          }
         },
         [Symbol.dispose]() {},
       };

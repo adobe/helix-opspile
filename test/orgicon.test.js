@@ -23,7 +23,7 @@ import {
   syncOrgIcon,
 } from '../src/orgicon.js';
 import { d1 } from './d1.js';
-import { quiet } from './fakes.js';
+import { quiet, unreadable } from './fakes.js';
 import { gitServer, hasGit } from './git-server.js';
 
 // Made-up people, orgs and domains only.
@@ -379,6 +379,32 @@ describe('the customer\'s icon: its knowledge-base agent', { skip: !hasGit() && 
     assert.ok(reads >= 4);
   });
 
+  it('is neither said to be gone nor changed while the knowledge base cannot be read', async () => {
+    const { env, call, icon } = await setup();
+    await writeIcon(env, { path: 'icon.jpg', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]) });
+    const was = icon();
+    const head = srv.head('kb-org-acme');
+    env.ARTIFACTS = unreadable(env.ARTIFACTS, ['kb-org-acme'], 1);
+    const shown = await call({ action: 'show' }, 'chat-ada');
+    assert.equal(shown.error, true);
+    assert.match(shown.text, /^kb-org could not be read just now \(An internal error occurred\.\)/);
+    const f = stubFetch({ [favicon('acme.example')]: await png() });
+    try {
+      for (const args of [{ action: 'remove' }, { action: 'set', icon: 'acme.example' }]) {
+        // The read fails once: a write right after it would go through.
+        env.ARTIFACTS = unreadable(srv.artifacts, ['kb-org-acme'], 1);
+        // eslint-disable-next-line no-await-in-loop
+        const res = await call(args, 'chat-ada');
+        assert.equal(res.error, true, args.action);
+        assert.match(res.text, /kb-org could not be read just now .* Nothing was changed\.$/);
+      }
+    } finally {
+      f.restore();
+    }
+    assert.equal(srv.head('kb-org-acme'), head);
+    assert.equal(icon(), was);
+  });
+
   it('moves with a merge where the org kept shows the merged one\'s', async () => {
     const { env, db, icon } = await setup();
     srv.create('kb-org-acme-old');
@@ -392,6 +418,15 @@ describe('the customer\'s icon: its knowledge-base agent', { skip: !hasGit() && 
     // The merge filled ACME's icon in with the merged org's, an address of its knowledge base.
     db.prepare('INSERT INTO orgs (slug, icon, updated_at) VALUES (\'acme\', ?, \'2026-10-22T00:00:00Z\')')
       .run(`${ORIGIN}/api/org-icon/acme-old/${hash}`);
+    // Not while ACME's knowledge base cannot be read: it may have an icon already.
+    const down = { ...env, ARTIFACTS: unreadable(env.ARTIFACTS, ['kb-org-acme']) };
+    let wrote = 0;
+    const write = async () => {
+      wrote += 1;
+      return { commit: 'c' };
+    };
+    assert.deepEqual(await quiet(() => mergeIcon(down, ADA, 'acme-old', 'acme', { write })), { icon: false });
+    assert.equal(wrote, 0);
     assert.deepEqual(await quiet(() => mergeIcon(env, ADA, 'acme-old', 'acme')), { icon: true });
     assert.ok(srv.files('kb-org-acme').includes('icon.png'));
     assert.match(srv.show('kb-org-acme', 'log.md'), /\*\*Merge\*\*: the customer's icon of kb-org-acme-old/);
