@@ -4658,17 +4658,28 @@ page. `/api` refuses every request without a verified sign-in, so the bypass ope
 
 **Unfurlers known by their user agent** (`unfurlerPreview`). bb and DoubbleVision unfurl links with
 a plugin on their servers, which calls from changing addresses and says who it is in its user agent
-alone (`UNFURLER_AGENT`). Access cannot look at that, so a URL Rewrite rule, which runs before it,
-sends their GET and HEAD of `/inbox/…` to `/preview/inbox/…`, outside the Access application
-(README, "Inbox and Access", has the rule and how to check it). Anybody can send that user agent,
-and a thread's address is its platform's ids (`readInbox` ignores the customer in it), which
+alone (`UNFURLER_AGENT`). Access cannot look at that, so a redirect rule of the zone, which runs
+before it, sends their GET and HEAD of `/inbox/…` to `/preview/inbox/…`, outside the Access
+application (README, "Inbox and Access", has the rule and how to check it). A URL Rewrite rule does
+not work there: Access decides on the address from before the rewrite. Anybody can send that user
+agent, and a thread's address is its platform's ids (`readInbox` ignores the customer in it), which
 everyone in its channel has, customers too. So whoever asks there, signed in or not and from Teams'
 addresses too, gets the reduced card at most, and there is nothing to find out by trying: a thread
-that is not there, one with no message left, a request of the admin inbox and any other page answer
-the same page, the inbox's name, with the same status and headers. The Worker answers 404 without
-the user agent, against noise, not as protection. `PREVIEW_LIMIT` (optional) limits the requests per
-address, before anything is looked up; when it is missing or fails, the path answers without a
-limit.
+that is not there, one with no message left and any other page answer the same page, the inbox's
+name, with the same status and headers. The page's `og:url` is the inbox's own address of what was
+asked for (`/inbox/…`), for a client that links its card to the page's address: `/preview/…` is a
+404 in a browser. It comes from the request alone, so only the address asked with differs between
+those pages. The Worker answers 404 without the user agent, against noise, not as protection.
+`PREVIEW_LIMIT` (optional) limits the requests per address, before anything is looked up; when it is
+missing or fails, the path answers without a limit.
+
+A link to a request (`request:<kind>:<id>`, "Requests as threads") gets a page of its own there,
+which says only what the address does: a fixed phrase for its kind (`REQUEST_TITLES`, such as
+*Request: whose bot is this?*) and to sign in to read it, without a picture. Nothing is looked up,
+in D1 or elsewhere. Many request ids are row numbers, which anyone can count through, so facts, or a
+page that differs where the request exists, would tell strangers which customers have requests.
+Every id of a kind answers the same page, but for the address in `og:url`, and an unknown kind
+answers the inbox's name. Teams still gets the inbox's name for every request, and Slack no unfurl.
 
 ### Steering reactions
 

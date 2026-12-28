@@ -14,13 +14,15 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   briefOf, cardDocument, cardFacts, cardImages, cardPng, cardResponse, cardToken, initialsOf,
-  inRanges, LEVELS, previewPage, readCardToken, reducedFacts, reducedOf, teamsPreview,
-  TEAMS_PREVIEW_RANGES, unfurlBlocks, unfurlerPreview,
+  inRanges, LEVELS, previewPage, readCardToken, reducedFacts, reducedOf, REQUEST_TITLES,
+  teamsPreview, TEAMS_PREVIEW_RANGES, unfurlBlocks, unfurlerPreview,
 } from '../src/card.js';
 import {
   audienceOf, MAX_LOOKUPS, MAX_MEMBERS, unfurlOnEvent,
 } from '../src/unfurl.js';
 import { seal } from '../src/post.js';
+import { KINDS, requestKey } from '../src/requestkeys.js';
+import { threadHref } from '../src/address.js';
 import { d1 } from './d1.js';
 
 const ORIGIN = 'https://inbox.example';
@@ -352,6 +354,7 @@ describe('previews of unfurlers known by their user agent', () => {
   const answer = async (res) => ({
     status: res.status, headers: [...res.headers], body: await res.text(),
   });
+  const addressTag = (path) => `<meta property="og:url" content="${ORIGIN}${path}">`;
   // What opspile makes of the thread, and anyone's words or names; the styles are left out.
   const FORBIDDEN = new RegExp(['@?\\bedge\\b', 'secur', 'incident', 'alert', 'critical', 'urgen', 'waiting',
     'resolved', 'open', 'pending', 'adobe', 'the customer', '\\bbot\\b', 'participant', 'people',
@@ -382,7 +385,8 @@ describe('previews of unfurlers known by their user agent', () => {
       assert.match(page, /<meta property="og:title" content="Acme Corp thread on Teams">/);
       assert.match(page, /<meta property="og:description" content="3 messages · last Dec 10, 14:25 UTC">/);
       const token = tokenIn(page);
-      assert.doesNotMatch(page.replace(token, ''), FORBIDDEN, name);
+      // The address it was asked with names the team, which whoever asks has already.
+      assert.doesNotMatch(page.replace(token, '').replace(addressTag(PATH), ''), FORBIDDEN, name);
       assert.deepEqual(await readCardToken(env, token), { thread: KEY, level: 'reduced' });
       const f = await reducedFacts(env, KEY);
       assert.deepEqual(f, {
@@ -433,21 +437,85 @@ describe('previews of unfurlers known by their user agent', () => {
         path, messages, updated_at) SELECT 'teams:T1:G1:C1:300', source, tenant, channel_id, '300', org,
         team, kind, path, 0, updated_at FROM threads`).run();
     const env = envOf(db);
-    const missing = await answer(await ask(env, PATH.replace('C1:100', 'C1:999')));
+    // Alike but for the address they were asked with, each its own.
+    const alike = async (path) => {
+      const { body, ...rest } = await answer(await ask(env, path));
+      assert.ok(body.includes(addressTag(path)), path);
+      return { ...rest, body: body.replace(addressTag(path), '') };
+    };
+    const missing = await alike(PATH.replace('C1:100', 'C1:999'));
     assert.equal(missing.status, 200);
     assert.match(missing.body, /<meta property="og:title" content="opspile">/);
     assert.doesNotMatch(missing.body, /og:image/);
     for (const path of [
-      PATH.replace('C1:100', 'C1:300'), '/inbox/@admin/request/-/channel:slack:E1:C1', '/inbox',
+      PATH.replace('C1:100', 'C1:300'), '/inbox/@admin/request/-/nokind:1', '/inbox',
       '/inbox/@edge', '/inbox/@edge/teams/acme', '/inbox/admin/teams/edge', '/inbox/topics', '/inbox/no/such/page',
     ]) {
       // eslint-disable-next-line no-await-in-loop
-      assert.deepEqual(await answer(await ask(env, path)), missing, path);
+      assert.deepEqual(await alike(path), missing, path);
     }
     // A thread's page has the same status and headers, and reads the address of before too.
     const there = await answer(await ask(env, `/inbox?team=edge&t=${KEY}`));
     assert.deepEqual([there.status, there.headers], [missing.status, missing.headers]);
     assert.match(there.body, /Acme Corp thread on Teams/);
+  });
+
+  it('name the inbox\'s own address of what was asked for, there or not', async () => {
+    // On PUBLIC_ORIGIN, whatever host was asked.
+    const env = envOf(world(), { PUBLIC_ORIGIN: 'https://public.example/' });
+    for (const path of [PATH, PATH.replace('C1:100', 'C1:999'), '/inbox/topics']) {
+      for (const query of ['', '?a=1&b=%22%3E']) {
+        // eslint-disable-next-line no-await-in-loop
+        const page = await (await ask(env, `${path}${query}`)).text();
+        const [, address] = /<meta property="og:url" content="([^"]*)">/.exec(page);
+        assert.equal(address.replaceAll('&#x26;', '&'), `https://public.example${path}${query}`);
+        assert.doesNotMatch(page, /\/preview/);
+      }
+    }
+  });
+
+  it('say of a request which kind it is, as its address does, and look nothing up', async () => {
+    const untouched = new Proxy({}, { get: () => assert.fail('D1 was asked') });
+    const env = envOf(untouched);
+    const page = async (path, e = env) => {
+      const { body, ...rest } = await answer(await ask(e, path));
+      const tag = addressTag(path.replaceAll('&', '&#x26;'));
+      assert.ok(body.includes(tag), path);
+      return { ...rest, body: body.replace(tag, '') };
+    };
+    const link = (kind, id) => threadHref({ team: 'admin', org: `_request-${kind}`, thread: requestKey(kind, id) });
+    const neutral = await page('/inbox/topics');
+    assert.deepEqual(Object.keys(REQUEST_TITLES).toSorted(), KINDS.toSorted());
+    assert.equal(new Set(Object.values(REQUEST_TITLES)).size, KINDS.length);
+    /* eslint-disable no-await-in-loop */
+    for (const kind of KINDS) {
+      const one = await page(link(kind, '1'));
+      const title = REQUEST_TITLES[kind].replaceAll('\'', '&#x27;');
+      assert.ok(one.body.replaceAll('\'', '&#x27;').includes(`<meta property="og:title" content="${title}">`), kind);
+      assert.match(one.body, /og:description" content="A request in opspile, the ops inbox: sign in to read it\."/);
+      assert.doesNotMatch(one.body, /og:image/);
+      assert.deepEqual([one.status, one.headers], [neutral.status, neutral.headers]);
+      for (const path of [
+        link(kind, '999999'), link(kind, 'slack:E1:U1'), `${link(kind, '1')}?f.org=acme&not.kind=x`,
+      ]) {
+        assert.deepEqual(await page(path), one, path);
+      }
+    }
+    for (const kind of ['nokind', 'constructor', '__proto__']) {
+      assert.deepEqual(await page(link(kind, '1')), neutral, kind);
+    }
+    /* eslint-enable no-await-in-loop */
+    // One that exists answers as one that does not.
+    const db = world();
+    db.sqlite.prepare(`INSERT INTO member_requests (id, team, email, requested_by, requested_at)
+      VALUES (1, 'edge', 'new@adobe.example', 'dana@adobe.example', '2026-12-10T14:00:00Z')`).run();
+    const there = await page(link('member', '1'), envOf(db));
+    assert.deepEqual(there, await page(link('member', '2'), envOf(db)));
+    assert.deepEqual(there, await page(link('member', '1')));
+    // Teams gets the inbox's name, as before.
+    const url = new URL(`${ORIGIN}${link('member', '1')}`);
+    const teams = await teamsPreview(new Request(url, { headers: { 'cf-connecting-ip': '52.112.95.133' } }), envOf(db), url, { access: async () => null });
+    assert.equal(await teams.text(), previewPage(null));
   });
 
   it('are 404 without the user agent, for a write, and for anything but the inbox', async () => {
@@ -475,7 +543,10 @@ describe('previews of unfurlers known by their user agent', () => {
     const page = await (await ask(env, PATH, { ip: '52.112.95.133' })).text();
     assert.equal((await readCardToken(env, tokenIn(page))).level, 'reduced');
     const teams = await teamsPreview(new Request(URL_OF, { headers: { 'cf-connecting-ip': '52.112.95.133', 'user-agent': UA } }), env, new URL(URL_OF), { access: async () => null });
-    assert.match(await teams.text(), /content="Acme Corp: Waiting on Adobe"/);
+    const brief = await teams.text();
+    assert.match(brief, /content="Acme Corp: Waiting on Adobe"/);
+    // Its page is at its own address, and names none.
+    assert.doesNotMatch(brief, /og:url/);
   });
 
   it('are limited per address where the binding is there, before anything is looked up', async () => {

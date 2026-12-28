@@ -406,8 +406,8 @@ const handlers = {
         waitUntil: ctx && ((p) => ctx.waitUntil(p)),
       }) || text('not found\n', 404);
     }
-    // A page's preview for the unfurlers known by their user agent (src/card.js): public, outside
-    // Access, and nothing but previews.
+    // A page's preview for the unfurlers known by their user agent (src/card.js), whom a redirect
+    // rule of the zone sends here: public, outside Access, and nothing but previews.
     if (pathname.startsWith(PREVIEW_PATH)) {
       return unfurlerPreview(request, env, url);
     }
