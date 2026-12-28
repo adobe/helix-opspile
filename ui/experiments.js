@@ -970,7 +970,7 @@ function lineupForm(d) {
   const { models, base } = state.edit;
   const known = (id) => d.candidates.find((c) => c.model === id)?.name || id;
   const rows = models.map((m) => `<tr><td>${esc(known(m.model))}<div class="sub"><code>${esc(m.model)}</code></div></td>
-      <td><label class="check"><input type="radio" name="base" value="${esc(m.model)}"${m.model === base ? ' checked' : ''}${m.model.includes('.anthropic.') ? '' : ' disabled title="A GPT reads no images"'}> Base</label></td>
+      <td><label class="check"><input type="radio" name="base" value="${esc(m.model)}"${m.model === base ? ' checked' : ''}${m.model.includes('.anthropic.') ? '' : ' disabled title="The topics’ namer cannot ask a GPT"'}> Base</label></td>
       <td class="n">${m.model === base ? '' : `<button type="button" class="link" data-drop-model="${esc(m.model)}" aria-label="Remove ${esc(known(m.model))}">Remove</button>`}</td></tr>`).join('');
   const rates = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write']];
   const listed = d.candidates.filter((c) => !models.some((m) => m.model === c.model));

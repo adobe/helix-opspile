@@ -17,7 +17,7 @@ import { portalFileRef } from '../portal/ids.js';
 import { openPortalFile } from '../portalsource.js';
 import { canonicalUrl, isTeamsFileUrl, keptTeamsFile } from '../teamsfiles.js';
 import { partOf } from './fit.js';
-import { imageSize, MAX_IMAGE_SIDE, tooLargeImage } from './images.js';
+import { CLAUDE_IMAGES, imageProblem } from './images.js';
 
 /**
  * The files people attached to the messages of an agent's thread, for its `read_file` tool.
@@ -25,7 +25,8 @@ import { imageSize, MAX_IMAGE_SIDE, tooLargeImage } from './images.js';
  * credentials (the Slack bot token, scope `files:read`; the Discord bot, which refreshes
  * attachment links), never anyone's own:
  *
- * - images (PNG, JPEG, GIF, WebP up to 3.75 MB and 8000 pixels a side) go to the model as images;
+ * - images (PNG, JPEG, GIF, WebP up to 3.75 MB, and no larger in pixels than the thread's model
+ *   takes: src/agent/images.js) go to the model as images;
  * - plain text (text/*, JSON) is read as it is;
  * - everything else (PDF, Word and Excel, OpenDocument, Numbers, HTML, XML, CSV, larger images)
  *   goes through Workers AI's Markdown conversion (`env.AI.toMarkdown`); PowerPoint is not one
@@ -228,15 +229,18 @@ const base64 = (bytes) => {
 
 /**
  * The file's content: `{ text, kind }` (converted or plain), `{ image }`, or `{ error }`. An image
- * the model would refuse (src/agent/images.js) is converted, with its size as `pixels`.
+ * too large for the model (`limits`, src/agent/images.js) is converted, with its size as `pixels`.
  */
-export async function fileContent(env, { bytes, type, name }) {
+export async function fileContent(env, { bytes, type, name }, limits = CLAUDE_IMAGES) {
   const isImage = IMAGE_TYPES.includes(type);
-  const size = isImage ? imageSize(bytes) : null;
-  if (isImage && bytes.length <= MAX_IMAGE_BYTES && !tooLargeImage(size, MAX_IMAGE_SIDE)) {
+  const problem = isImage ? imageProblem(bytes, limits) : null;
+  if (problem?.damaged) {
+    return { error: 'the picture is damaged or incomplete' };
+  }
+  if (isImage && bytes.length <= MAX_IMAGE_BYTES && !problem) {
     return { image: { type: 'image', data: base64(bytes), mimeType: type } };
   }
-  const pixels = tooLargeImage(size, MAX_IMAGE_SIDE) ? size : undefined;
+  const pixels = problem?.size;
   if (PLAIN.test(type)) {
     return { text: new TextDecoder().decode(bytes), kind: 'text' };
   }
@@ -258,11 +262,12 @@ export async function fileContent(env, { bytes, type, name }) {
 /**
  * Reads a file of the thread for the agent. `messages`: the thread's messages; `readable(m)`:
  * whether the agent may see message `m` (not withheld); `screen(text)`: the injection check,
- * resolving to `{ flagged, p }`. `offset`: where to start in a long text. Resolves to
+ * resolving to `{ flagged, p }`. `offset`: where to start in a long text. `limits`: the images
+ * its model takes (src/agent/images.js `imageLimits`). Resolves to
  * `{ file, text?, image?, more?, withheld? }` or `{ error }`.
  */
 export async function readThreadFile(env, {
-  messages, readable, screen, wanted, offset = 0,
+  messages, readable, screen, wanted, offset = 0, limits,
 }) {
   const files = threadFiles(messages, readable);
   const f = pickFile(files, wanted);
@@ -279,7 +284,7 @@ export async function readThreadFile(env, {
   const file = {
     name: got.name, type: got.type, bytes: got.bytes.length, message: f.message,
   };
-  const content = await fileContent(env, got);
+  const content = await fileContent(env, got, limits);
   if (content.error) {
     return { error: content.error, file };
   }

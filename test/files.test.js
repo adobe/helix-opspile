@@ -17,6 +17,7 @@ import {
 import {
   fileRef, MAX_FILE_TEXT, pickFile, readThreadFile, SCREEN_CHUNK, threadFiles,
 } from '../src/agent/files.js';
+import { GPT_IMAGES } from '../src/agent/images.js';
 
 // Made-up workspaces, ids and files only.
 const PDF = 'https://acme.slack.com/files/U2/F0PDF/flow.pdf';
@@ -34,9 +35,10 @@ const FILES = {
   F0TXT: { name: 'notes.txt', mimetype: 'text/plain', size: 4 },
 };
 const readable = (m) => m.id !== '1.3';
-/** The first bytes of a PNG this size, as far as its header goes. */
+/** A PNG this size of a header and its end, with no picture in it. */
 const pngHeader = (width, height) => {
-  const b = new Uint8Array(33);
+  const b = new Uint8Array(45);
+  b.set([0x49, 0x45, 0x4e, 0x44], 37);
   b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
   new DataView(b.buffer).setUint32(16, width);
   new DataView(b.buffer).setUint32(20, height);
@@ -72,7 +74,7 @@ describe('read_file', () => {
   let png;
   beforeEach(() => {
     calls = [];
-    png = new Uint8Array([1, 2, 3, 4]);
+    png = pngHeader(2, 3);
     text = 'Persona -> Product Type -> Features';
     globalThis.fetch = async (url, init = {}) => {
       const u = new URL(url);
@@ -126,7 +128,7 @@ describe('read_file', () => {
 
   it('hands images to the model as images, and plain text as it is, in parts', async () => {
     const img = await read(env(), 'F0PNG');
-    assert.deepEqual([img.image.type, img.image.mimeType, img.image.data], ['image', 'image/png', 'AQIDBA==']);
+    assert.deepEqual([img.image.type, img.image.mimeType, img.image.data], ['image', 'image/png', Buffer.from(png).toString('base64')]);
     text = 'x'.repeat(MAX_FILE_TEXT + 10);
     const screened = [];
     const first = await read(env(), TXT, { screen: recorder(screened, (t) => t.length) });
@@ -148,6 +150,10 @@ describe('read_file', () => {
       true, { width: 1200, height: 9000 },
     ]);
     assert.deepEqual(converted.at(-1), ['shot.png', 'image/png']);
+    // GPT takes it as it is.
+    assert.equal((await read(env(), 'F0PNG', { limits: GPT_IMAGES })).image.mimeType, 'image/png');
+    png = pngHeader(2, 3).subarray(0, 40);
+    assert.equal((await read(env(), 'F0PNG')).error, 'the picture is damaged or incomplete');
   });
 
   it('withholds a file the check flags, and reads only the thread\'s readable files', async () => {

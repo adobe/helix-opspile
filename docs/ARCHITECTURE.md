@@ -4748,7 +4748,8 @@ base. Every agent reads the lineup as it opens and before it is told anything (`
 change reaches it with its next turn. A save asks each model it adds once, as an agent would but
 with nothing of a customer's (`testModel`), and refuses one this account cannot use: the catalog
 lists profiles, not access (Claude Opus 5.6, for one, needs the account's data retention mode to be
-`aws_review`). The base is a Claude, as a GPT is sent no images. A lineup is checked for races by
+`aws_review`). The base is a Claude: the topics' namer asks it over the Messages API (`askNamer`,
+`src/topicmap.js`), which a GPT does not speak. A lineup is checked for races by
 [ModelLineups.tla](models/ModelLineups.tla).
 
 AGENT_MODEL is the base until a lineup is saved. After that it says the geography (`us.`,
@@ -4779,8 +4780,9 @@ found early may be chance. COGS counts Claude at its base list price and a GPT a
 above base, so a GPT looks that much dearer than it is. A new base is an event on the
 experiments' timeline: it changes every arm of the other experiments at once, not their comparison.
 
-Claude models use Messages; GPT models use Responses (`/openai/v1/responses`, text and tools only,
-`store: false`) on the same Bedrock runtime, region, gateway and credentials. A profile must match
+Claude models use Messages; GPT models use Responses (`/openai/v1/responses`, `store: false`) on
+the same Bedrock runtime, region, gateway and credentials. Both see the pictures tools return, each
+API with limits of its own (see "Pictures in the history"). A profile must match
 AGENT_MODEL's geography. For an unlisted one the admin supplies four flat token prices; GPT-6.3
 Astra (both price tiers) and Claude 5.6, newer than the pinned pi-ai, are described in
 `src/agent/model.js`. COGS uses the ledger's total cost where it has no token prices of its own.
@@ -4799,6 +4801,17 @@ So that the sessions' models resolve, the provider offers every Claude model it 
 AGENT_MODEL's inference profile (`offeredModels`, `src/agent/model.js`); a session naming a model it
 does not offer fails every request (no model), so a change of inference profile (`us.` to `global.`)
 leaves the older sessions without theirs.
+
+**Pictures in the history.** A picture a tool returned is sent again with every later request, and
+an API refuses the whole request for one it does not take. So each API's requests go without those
+(`fittingApi`, `src/agent/model.js`; the limits in `src/agent/images.js`), a note in the place of
+each. Claude takes 8000 pixels a side, 2000 in a request with more than 20 pictures. GPT on Bedrock
+scales large ones down, to about 12,000 tokens each, but refuses one of more than some 178
+megapixels, and a request of 64 MB (53 went through), so past 32 MB of pictures the oldest are left
+out. A file that cannot be read or was cut short is left out too. What an API still refuses for its
+pictures (one damaged inside) is asked once more without any, logged (`images: 'refused'`). The
+session keeps them all: a request is fitted to the model it goes to, so a thread can change model,
+or fall back, either way. A GPT profile that is not in the catalog counts as reading text only.
 
 **Compaction.** pi compacts a transcript on its own only near the model's context window, which
 pi-ai gives Opus and Sonnet 5.5 as 1M tokens: a long thread keeps its whole history, and every turn
@@ -5303,7 +5316,7 @@ verdict.
 | Tool | |
 |---|---|
 | `read_thread` | the entry's messages, flagged messages withheld; with `thread` (a key, or a link to one of its messages as people paste them), another conversation of the same channel. A long thread as described under "A long thread read" below: `since`, `before` and `limit`, the newest for the model, objects for a script |
-| `read_file` | a file attached to a message of the entry (`src/agent/files.js`), named by its link as the message shows it or by a Slack file id, never any other: fetched with the app's credentials (the Slack bot's `files.info` and token, the Discord bot's refreshed links, the copies of Teams files in pile 1), up to 10 MB. Images (PNG, JPEG, GIF, WebP up to 3.75 MB and 8000 pixels a side, read from their headers) go to the model as images, larger ones through the Markdown conversion; an image the model would refuse never reaches it (`src/agent/images.js`), since the API refuses the whole request and the image would stay in the history: the provider also leaves such images out of every request (over 2000 pixels a side when it has more than 20 images); plain text as it is; PDF, Word, Excel, OpenDocument, Numbers, HTML, XML and CSV through Workers AI's Markdown conversion (`AI.toMarkdown`). Text comes in parts of up to 30,000 characters and 40 KB, ending at a line where they can (`offset`; see "A long tool result"), and every part goes through Clef's injection check first, as a message would; a flagged file is withheld. Teams files are read from their copies in pile 1 (one without a copy cannot be read). Files of withheld messages cannot be read. |
+| `read_file` | a file attached to a message of the entry (`src/agent/files.js`), named by its link as the message shows it or by a Slack file id, never any other: fetched with the app's credentials (the Slack bot's `files.info` and token, the Discord bot's refreshed links, the copies of Teams files in pile 1), up to 10 MB. Images (PNG, JPEG, GIF, WebP up to 3.75 MB, and no larger in pixels than the thread's model takes, read from their headers) go to the model as images, larger ones through the Markdown conversion, damaged ones not at all (see "Pictures in the history"); plain text as it is; PDF, Word, Excel, OpenDocument, Numbers, HTML, XML and CSV through Workers AI's Markdown conversion (`AI.toMarkdown`). Text comes in parts of up to 30,000 characters and 40 KB, ending at a line where they can (`offset`; see "A long tool result"), and every part goes through Clef's injection check first, as a message would; a flagged file is withheld. Teams files are read from their copies in pile 1 (one without a copy cannot be read). Files of withheld messages cannot be read. |
 | `raw_message` | a message of the entry, or with `thread` of another conversation of its channel, as its platform sent it: the newest version in pile 1 (`src/agent/rawmessage.js`), only what the message says (the Teams body as HTML, its attachments and `eventDetail`; Slack's text, blocks, attachments and files, the edited message for an edit; Discord's content, embeds, attachments, components and poll), not the envelope, in parts of up to 30,000 characters and 40 KB (`offset`, as `read_file`'s). It is not checked for prompt injection again: the agent is told it is data, not instructions. A withheld message stays withheld. A message whose markdown dropped something (`dropped`, see "Pile 2") says so where the agent reads it, naming the tool; under `read_any_thread`, which it cannot read, not |
 | `related_threads` | the threads of the orgs the agent's thread is linked with (a partner and the customers it works for, each named with how sure the inbox is that they are partners; "Thread links") like its own, by meaning, or like `query`, active in the last `days` (14, up to 90), with those the inbox kept as possibly the same issue first; each named with its key, title, org, channel, similarity and link only where the agent may read it (`readable`), the others counted (`src/agent/related.js`) |
 | `list_channel_threads` | the other conversations of the agent's channel, latest activity first (a re-threaded group as one, no join messages), paged by `before`; with `query`, those whose title has it, then those whose root is similar to it (Vectorize, the roots' embeddings from re-threading). Only its own channel: an agent reads another channel's threads only with `read_any_thread` (its customer's, or any) |
@@ -5324,7 +5337,7 @@ verdict.
 | `request_membership` | only where it is turned on (see "Agent tools"): asks the platform's admin bot to add people to the channel, or remove them, for the author of a message of the thread that asked, or of the sidebar message; with `channel`, to another channel the agent reads, for staff, where that channel's team turned it on too; the bot's admins approve |
 | `add_reaction` | with `post_message`: reacts to a message of the thread with an emoji, as the opspile app, on Slack and Discord |
 | `bash` | only where the `computer` is turned on (see "Agent tools"): a shell with files of its own. A long output comes as its end, with all of it in a file it names (see "A long tool result") |
-| `view_image` | with the `computer`: a picture in its working directory (`/workspace`), PNG, JPEG, GIF or WebP by its bytes, up to 3.75 MB and 8000 pixels a side, as an image the model sees: a screenshot it took, before it attaches it (`readComputerFile`, `src/agent/computer.js`) |
+| `view_image` | with the `computer`: a picture in its working directory (`/workspace`), PNG, JPEG, GIF or WebP by its bytes, up to 3.75 MB and no larger in pixels than the thread's model takes, as an image the model sees: a screenshot it took, before it attaches it (`readComputerFile`, `src/agent/computer.js`) |
 | `request_bash` | with the `computer`: asks a person on the team to run a command in that shell, with values the person fills in; it answers at once, and the agent is told later how it ended |
 | `request_codemode` | a thread's agent only: asks a person on the team to run a code mode script as themselves, calling the inbox's read-only tools it names (`search_threads`, `list_threads`, `get_thread`, `get_message`, `get_knowledge`, `whoami`) with that person's permissions; it answers at once, and the agent is told later what the script output (see "Scripts a person runs") |
 | `search_knowledge` | the concepts of every knowledge base the agent may read (or one, `repo`) about a question or a few words, by meaning and by their words, best first, with repo, path, title, type, description and the passage that matched, for `git_read` (see "Search" under the knowledge bases); a codemode script gets them as `{ query, searched, hits }` |

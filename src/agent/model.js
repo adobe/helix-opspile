@@ -16,7 +16,9 @@ import { AMAZON_BEDROCK_MODELS } from '@earendil-works/pi-ai/providers/amazon-be
 import { createModels, createProvider } from '@earendil-works/pi-ai/models';
 import { AssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
-import { fitImages } from './images.js';
+import {
+  CLAUDE_IMAGES, fitImages, GPT_IMAGES, hasImages, withoutImages,
+} from './images.js';
 
 /**
  * The agents' models on Amazon Bedrock through Cloudflare AI Gateway: Claude by default,
@@ -42,7 +44,8 @@ function astra(id, input, output, cacheRead, cacheWrite) {
     id,
     name: 'GPT-6.3 Astra',
     reasoning: true,
-    input: ['text'],
+    // Also in a tool's result, over the Responses API (Converse refuses them there).
+    input: ['text', 'image'],
     contextWindow: 1050000,
     maxTokens: 130000,
     cost: {
@@ -180,27 +183,6 @@ export function authHeaders(env) {
 }
 
 /**
- * The Anthropic Messages API without the images it would refuse (src/agent/images.js): one
- * in the history would fail every turn after it.
- */
-export function fittingApi(api) {
-  const fit = (context) => {
-    let messages;
-    try {
-      messages = fitImages(context.messages);
-    } catch {
-      return context;
-    }
-    return messages === context.messages ? context : { ...context, messages };
-  };
-  return {
-    ...api,
-    stream: (model, context, options) => api.stream(model, fit(context), options),
-    streamSimple: (model, context, options) => api.streamSimple(model, fit(context), options),
-  };
-}
-
-/**
  * Whether a failed request says the model cannot be used at all (not enabled for the account,
  * no such inference profile), rather than that this request failed: a 403, a 404, or a 400 about
  * the model identifier, before any of the answer came.
@@ -216,14 +198,14 @@ const unusable = new Map();
 export const usable = (id, now = Date.now()) => !((unusable.get(id) || 0) > now);
 
 /**
- * `first()`'s stream, or `fallback()`'s when the first fails with `unusableModel` before any of
- * its answer: `onFallback(error)` is told. The other events pass as they come.
+ * `first()`'s stream, or `fallback()`'s when the first fails with `when` (`unusableModel`) before
+ * any of its answer: `onFallback(error)` is told. The other events pass as they come.
  */
-export function fallbackStream(first, fallback, onFallback = () => {}) {
+export function fallbackStream(first, fallback, onFallback = () => {}, when = unusableModel) {
   const out = new AssistantMessageEventStream();
   const pipe = async (stream, { switchable }) => {
     for await (const event of stream) {
-      if (switchable && event.type === 'error' && unusableModel(event.error)) {
+      if (switchable && event.type === 'error' && when(event.error)) {
         onFallback(event.error);
         return pipe(fallback(), { switchable: false });
       }
@@ -260,20 +242,39 @@ export function fallbackStream(first, fallback, onFallback = () => {}) {
   return out;
 }
 
+/** Whether a request was refused for its images, or for its size. */
+const refusedImages = (message) => /\b(?:400|413)\b/.test(String(message?.errorMessage || ''))
+  && /\bimages?\b|too[ _]large/i.test(message.errorMessage);
+
 /**
- * GPT comparisons send text and tools only. Do not mutate the session: a later request on
- * the original model needs the original transcript.
+ * An API without the images it would refuse (`limits`, src/agent/images.js): one in the history
+ * would fail every turn after it. A request it refuses for its images all the same (one damaged
+ * inside, which only decoding shows) is asked once more without any. The session is not changed:
+ * a later request, of another model, starts from the original transcript.
  */
-function textOnly(context) {
-  const messages = context.messages.map((m) => {
-    if (!Array.isArray(m.content) || !m.content.some((c) => c.type === 'image')) {
-      return m;
+export function fittingApi(api, limits = CLAUDE_IMAGES) {
+  const fit = (method) => (model, context, options) => {
+    let { messages } = context;
+    try {
+      messages = fitImages(messages, limits);
+    } catch (e) {
+      console.log(JSON.stringify({ route: 'agent', images: 'not checked', error: e.message }));
     }
-    const content = m.content.map((c) => (c.type === 'image'
-      ? { type: 'text', text: '[Attachment omitted from text-only request]' } : c));
-    return { ...m, content };
-  });
-  return { ...context, messages };
+    const fitted = messages === context.messages ? context : { ...context, messages };
+    const ask = () => api[method](model, fitted, options);
+    if (!hasImages(messages)) {
+      return ask();
+    }
+    return fallbackStream(
+      ask,
+      () => api[method](model, { ...context, messages: withoutImages(messages) }, options),
+      (error) => console.log(JSON.stringify({
+        route: 'agent', images: 'refused', model: model.id, error: error.errorMessage,
+      })),
+      refusedImages,
+    );
+  };
+  return { ...api, stream: fit('stream'), streamSimple: fit('streamSimple') };
 }
 
 /**
@@ -294,7 +295,7 @@ export function armApi(api, {
   }
   const keep = (options) => (!retention || (options && options.cacheRetention === 'none') ? options
     : { ...options, cacheRetention: retention() });
-  const openai = openAIResponsesApi();
+  const openai = fittingApi(openAIResponsesApi(), GPT_IMAGES);
   const swap = (method) => (base, context, options) => {
     const opts = keep(options);
     const choice = model?.();
@@ -304,7 +305,7 @@ export function armApi(api, {
     }
     const target = agentModel(env, id, choice.cost);
     const ask = () => (responses(id)
-      ? openai[method](target, textOnly(context), {
+      ? openai[method](target, context, {
         ...opts, sessionId: undefined, apiKey: env.BEDROCK_API_KEY, headers: authHeaders(env),
       })
       : api[method]({ ...target, baseUrl: base.baseUrl }, context, opts));

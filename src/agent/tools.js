@@ -108,7 +108,7 @@ import {
 } from '../draftfiles.js';
 import { appRule, base64, checkFiles } from '../attach.js';
 import { BACKGROUND } from '../graphretry.js';
-import { imageSize, tooLargeImage, MAX_IMAGE_SIDE } from './images.js';
+import { imageLimits, imageProblem, imageSize } from './images.js';
 import { MAX_PEOPLE, requestedNote, requestMembership } from './membership.js';
 import { invitedNote } from '../invite.js';
 import {
@@ -263,6 +263,7 @@ async function threadFile(ctx, entry, args) {
     screen: (body) => screen(env, { author: { kind: 'person' }, body }),
     wanted: args.file,
     offset: args.offset,
+    limits: imageLimits(ctx.model?.() || env.AGENT_MODEL),
   });
   if (res.error) {
     return fail(`Could not read the file: ${res.error}`);
@@ -2587,7 +2588,7 @@ export function agentToolsExtension(ctx, tools) {
     wraps.push(wrapTool(bash, (tool) => ({ ...tool, description: `${tool.description} ${NO_RUNTIMES}` })));
     list.push(defineTool({
       name: 'view_image',
-      description: `Look at a picture on your computer, such as a screenshot playwright-cli took: a path in your working directory, PNG, JPEG, GIF or WebP, up to ${MAX_IMAGE_BYTES / 1024 / 1024} MB and ${MAX_IMAGE_SIDE} pixels a side. update_draft and post_message take pictures as \`files\`.`,
+      description: `Look at a picture on your computer, such as a screenshot playwright-cli took: a path in your working directory, PNG, JPEG, GIF or WebP, up to ${MAX_IMAGE_BYTES / 1024 / 1024} MB. update_draft and post_message take pictures as \`files\`.`,
       parameters: Type.Object({
         path: Type.String({ description: 'The picture, in your working directory (screenshot.png)' }),
       }),
@@ -2606,9 +2607,13 @@ export function agentToolsExtension(ctx, tools) {
         if (!type) {
           return fail(`${f.path} is not a PNG, JPEG, GIF or WebP picture.`);
         }
+        const problem = imageProblem(f.bytes, imageLimits(ctx.model?.() || env.AGENT_MODEL));
+        if (problem?.damaged) {
+          return fail(`${f.path} is damaged or incomplete, so you cannot see it: take or save it again.`);
+        }
         const size = imageSize(f.bytes);
-        if (tooLargeImage(size, MAX_IMAGE_SIDE)) {
-          return fail(`${f.path} is ${size.width}×${size.height} pixels, too large for you to see: take it smaller (playwright-cli resize).`);
+        if (problem) {
+          return fail(`${f.path} is ${size.width}×${size.height} pixels, too large for you to see (you take up to ${problem.max}): take it smaller (playwright-cli resize).`);
         }
         const head = `${f.path} (${type}${size ? `, ${size.width}×${size.height} pixels` : ''}, ${Math.ceil(f.bytes.length / 1024)} KB):`;
         return {
