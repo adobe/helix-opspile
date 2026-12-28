@@ -293,9 +293,12 @@ const BOT = {
 const OURBOT = {
   kind: 'bot', name: 'Provisioning Agent', org: null, staff: true,
 };
-/** The opspile app, which posts what someone sends as it (POST /api/post/app). */
+/**
+ * The opspile app, which posts what someone sends as it (POST /api/post/app): its own accounts are
+ * Adobe's by themselves (src/ourbots.js).
+ */
 const APP = {
-  kind: 'bot', name: 'opspile', org: null, staff: false,
+  kind: 'bot', name: 'opspile', org: null, staff: true,
 };
 
 /** Teams' system notices: a meeting started or ended, someone was added. */

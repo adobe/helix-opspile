@@ -214,6 +214,8 @@ describe('the opspile app\'s own posts', () => {
   it('are checked as any bot\'s while the app\'s account cannot be looked up, and known after', async () => {
     const e = env();
     await ingest(e);
+    // Another isolate than the one that filed them: it has to look the account up itself.
+    resetAppAccounts();
     slackUp = false;
     const agent = fakeAgent(e);
     const { messages } = await entryMessages(e, THREAD);
@@ -234,6 +236,7 @@ describe('the opspile app\'s own posts', () => {
     const agent = fakeAgent(e);
     const { messages } = await entryMessages(e, THREAD);
     const app = messages.filter((m) => m.id === APP);
+    resetAppAccounts();
     // A read that cannot look the app up checks its post; while Clef checks it, a read that
     // can, the account looked up again, finds it the app's and forgets what was kept of it.
     slackUp = false;
