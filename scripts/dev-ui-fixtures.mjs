@@ -335,6 +335,37 @@ export function consentCases() {
 }
 
 /**
+ * The cases of the page a machine without a browser signs in through (src/oauth.js,
+ * `deviceResponse`), by name, for `GET /__dev/device` of scripts/dev-ui.mjs: the code to type,
+ * one that was wrong, one too many, the question (and one with a long name, started through Tor),
+ * and how it ends. Made-up clients and codes only.
+ */
+export function deviceCases(now = Date.now()) {
+  const nonce = 'preview-nonce';
+  const ask = (name, place) => ({
+    step: 'ask',
+    code: 'WDJBMJHT',
+    asked: { name, created_at: new Date(now - 2 * 60e3).toISOString(), ...place },
+    nonce,
+    now,
+  });
+  return {
+    enter: { step: 'enter', nonce },
+    wrong: {
+      step: 'enter', nonce, error: 'wrong', status: 400,
+    },
+    often: {
+      step: 'enter', nonce, error: 'often', status: 429,
+    },
+    ask: ask('Example Agent', { city: 'Example City', country: 'CH' }),
+    stranger: ask('Example Agent Platform for Enterprise Support Workflows: approve this one', { city: null, country: 'T1' }),
+    approved: { step: 'approved' },
+    denied: { step: 'denied' },
+    gone: { step: 'gone', status: 410 },
+  };
+}
+
+/**
  * Your menu on every page of the inbox Worker (ui/menu.js), open, for `GET /__dev/menu?case=`
  * of scripts/dev-ui.mjs: each case is a page's address, the inbox's with a thread of aem-acme
  * open (its channel is the one the menu sets the agent's reasoning of). `admin`: the page is the

@@ -326,15 +326,20 @@ export async function personByEmail(env, email) {
 }
 
 /**
+ * Whoever is signed in, from the verified Access email, also while they view the inbox as someone
+ * else: who may give an MCP client a token (src/oauth.js), which is always their own.
+ */
+export async function signedIn(request, env, options) {
+  const email = await accessEmail(request, env, options);
+  return email ? personByEmail(env, email) : null;
+}
+
+/**
  * The signed-in person, from the verified Access email. An admin may look at the inbox as
  * someone else (`x-opspile-as: <person id>`): reads only, never their read state or a reply.
  */
 export async function viewer(request, env, options) {
-  const email = await accessEmail(request, env, options);
-  if (!email) {
-    return null;
-  }
-  const me = await personByEmail(env, email);
+  const me = await signedIn(request, env, options);
   if (!me) {
     return null;
   }

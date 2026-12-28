@@ -19,6 +19,12 @@
  * type, the host the grant is sent to. Codes are single-use, bound to the client, the
  * redirect URI and a PKCE S256 challenge, and live five minutes.
  *
+ * A machine without a browser signs in with the device flow (RFC 8628): it shows a short code,
+ * which the person types on a page behind Access (`devicePage`), and polls for its tokens. No
+ * host names the asker there, so the page says what approving a stranger's code would do, and
+ * when and roughly from where this one was started. On only where `DEVICE_LIMIT` is bound: it
+ * keeps codes from being guessed.
+ *
  * Tokens are random; D1 stores only their SHA-256. An access token lives an hour, a
  * refresh token 30 days and is rotated on use. A token is worth what its person is worth
  * now: the person and their teams are looked up on every request.
@@ -32,6 +38,15 @@ const ACCESS_TTL = 60 * 60;
 const REFRESH_TTL = 30 * 24 * 60 * 60;
 const MAX_URIS = 10;
 export const SCOPE = 'opspile';
+
+/** The device flow's grant type (RFC 8628). */
+export const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+const DEVICE_TTL = 10 * 60;
+const DEVICE_INTERVAL = 5;
+// A user code is eight of these twenty letters (RFC 8628 6.1): 34 bits, no vowels, so no words,
+// and nothing to mix up with a digit.
+const USER_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';
+const USER_LENGTH = 8;
 
 const enc = new TextEncoder();
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
@@ -57,6 +72,23 @@ const cors = (res) => {
   res.headers.set('cache-control', 'no-store');
   return res;
 };
+
+/** A POST's fields, from JSON or a form. */
+async function fieldsOf(request) {
+  const type = request.headers.get('content-type') || '';
+  return type.includes('json') ? await request.json().catch(() => null) || {}
+    : Object.fromEntries(await request.formData().catch(() => new FormData()));
+}
+
+/** Whether machines without a browser may sign in: only where guessing is limited. */
+const deviceOn = (env) => Boolean(env.DEVICE_LIMIT);
+
+/** The grants a client with these redirect URIs has: without any, no authorization code. */
+const grantsOf = (env, uris) => [
+  ...(uris.length ? ['authorization_code'] : []),
+  'refresh_token',
+  ...(deviceOn(env) ? [DEVICE_GRANT] : []),
+];
 
 /**
  * Whether a client may register this redirect URI: https anywhere, or http on the user's
@@ -102,8 +134,9 @@ function metadata(request, env) {
     token_endpoint: `${origin}/oauth/token`,
     registration_endpoint: `${origin}/oauth/register`,
     revocation_endpoint: `${origin}/oauth/revoke`,
+    ...(deviceOn(env) ? { device_authorization_endpoint: `${origin}/oauth/device_authorization` } : {}),
     response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code', 'refresh_token'],
+    grant_types_supported: grantsOf(env, ['any']),
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     scopes_supported: [SCOPE],
@@ -116,10 +149,14 @@ async function register(request, env, now) {
     return oauthError('invalid_client_metadata', 'expected a JSON object');
   }
   const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : [];
-  if (!uris.length || uris.length > MAX_URIS || !uris.every(redirectAllowed)) {
+  // None at all only for a client that asks for the device flow. No redirect URI matches it, so
+  // the consent page is never shown for it, and it never gets a code.
+  const deviceOnly = !uris.length && deviceOn(env)
+    && Array.isArray(body.grant_types) && body.grant_types.includes(DEVICE_GRANT);
+  if (!deviceOnly && (!uris.length || uris.length > MAX_URIS || !uris.every(redirectAllowed))) {
     return oauthError('invalid_redirect_uri', 'redirect_uris: 1 to 10 https URIs, or http on localhost');
   }
-  const name = String(body.client_name || new URL(uris[0]).host).slice(0, 100);
+  const name = String(body.client_name || (deviceOnly ? 'Unnamed client' : new URL(uris[0]).host)).slice(0, 100);
   const id = random(18);
   await env.DB.prepare(`INSERT INTO oauth_clients (id, name, uri, redirect_uris, created_at)
     VALUES (?, ?, ?, ?, ?)`)
@@ -135,8 +172,8 @@ async function register(request, env, now) {
     client_id_issued_at: Math.floor(now / 1000),
     client_name: name,
     redirect_uris: uris,
-    grant_types: ['authorization_code', 'refresh_token'],
-    response_types: ['code'],
+    grant_types: grantsOf(env, uris),
+    response_types: uris.length ? ['code'] : [],
     token_endpoint_auth_method: 'none',
   }, 201);
 }
@@ -179,20 +216,36 @@ export const CONSENT_STYLES = ['spectrum-fonts.css', 'spectrum.css', 'spectrum-c
  */
 export const consentHead = (files) => assemble(HEAD, files);
 
-function consentPage({
-  head, client, redirect, person, params, nonce,
-}) {
+/**
+ * A page about connecting a client. Its stylesheets are inline; its typefaces come from Adobe
+ * Fonts (ui/spectrum-fonts.css). `formAction` is where its form may go.
+ */
+function pageResponse(head, main, { formAction = "'self'", status = 200, headers = {} } = {}) {
   if (typeof head !== 'string') {
     throw new Error('no head for the consent page (src/pages.js, CONSENT_HEAD)');
   }
+  return new Response(`${head}<body><main>\n${main}\n</main></body></html>`, {
+    status,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; font-src https://use.typekit.net; img-src 'self'; form-action ${formAction}; frame-ancestors 'none'`,
+      'x-frame-options': 'DENY',
+      ...headers,
+    },
+  });
+}
+
+function consentMain({
+  client, redirect, person, params, nonce,
+}) {
   const { host } = new URL(redirect);
   const local = /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(host);
   const hidden = Object.entries(params)
     .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('');
   // The address the key goes to is the notice to check before approving; Approve is the accent
   // Button, Deny, which declines, the secondary (outline) one (ui/spectrum.css, `.danger`).
-  return `${head}<body><main>
-<h1>Connect <q>${esc(client.name)}</q> to Enterprise Support?</h1>
+  return `<h1>Connect <q>${esc(client.name)}</q> to Enterprise Support?</h1>
 <p>It will act as <b>${esc(person.name || person.email)}</b>: read the inbox of your teams, and
 reply, react and resolve as you.</p>
 <p>After you approve, the inbox sends the key to:</p>
@@ -201,24 +254,13 @@ reply, react and resolve as you.</p>
 The client named itself; the address above is what counts.</p>
 <form method="post" action="/api/oauth/authorize">${hidden}<input type="hidden" name="nonce" value="${esc(nonce)}">
 <div class="row"><button class="primary" name="decision" value="approve">Approve</button>
-<button class="danger" name="decision" value="deny">Deny</button></div></form>
-</main></body></html>`;
+<button class="danger" name="decision" value="deny">Deny</button></div></form>`;
 }
 
-/**
- * The consent page's response. Its stylesheets are inline; its typefaces come from Adobe Fonts
- * (ui/spectrum-fonts.css).
- */
-export function consentResponse(page) {
-  return new Response(consentPage(page), {
-    headers: {
-      'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'no-store',
-      // form-action also governs where the POST redirects: the client's callback.
-      'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; font-src https://use.typekit.net; img-src 'self'; form-action 'self' ${new URL(page.redirect).origin}; frame-ancestors 'none'`,
-      'x-frame-options': 'DENY',
-    },
-  });
+/** The consent page's response. */
+export function consentResponse({ head, ...page }) {
+  // form-action also governs where the POST redirects: the client's callback.
+  return pageResponse(head, consentMain(page), { formAction: `'self' ${new URL(page.redirect).origin}` });
 }
 
 const back = (redirect, params) => {
@@ -239,9 +281,9 @@ const back = (redirect, params) => {
 // returns to the path after a Slack (or Microsoft) login but drops the query string.
 const CARRY_TTL = 10 * 60 * 1000;
 const CONSENT = '/api/oauth/consent/';
-const hmac = async (env, data) => b64url(await crypto.subtle.sign(
+const hmac = async (env, data, use = 'oauth-carry') => b64url(await crypto.subtle.sign(
   'HMAC',
-  await crypto.subtle.importKey('raw', enc.encode(`oauth-carry|${env.TOKEN_KEY || ''}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
+  await crypto.subtle.importKey('raw', enc.encode(`${use}|${env.TOKEN_KEY || ''}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
   enc.encode(data),
 ));
 async function carry(env, params, now) {
@@ -289,6 +331,22 @@ async function startAuthorize(request, env, url, now) {
   });
 }
 
+/**
+ * A form's nonce ties its POST to the page it came from, for this person and what the page is
+ * about: no cross-site approval, and none of anything they were not shown.
+ */
+const NONCE_TTL = 10 * 60 * 1000;
+const nonceMac = (env, person, about, t) => sha256(`${env.TOKEN_KEY || ''}|${person.id}|${about}|${t}`);
+const nonceFor = async (env, person, about, now) => `${now}.${await nonceMac(env, person, about, now)}`;
+
+/** Whether a POST comes from our own page about `about`, shown to `person` in the last minutes. */
+async function fromOurPage(request, env, person, about, nonce, now) {
+  const [t, mac] = String(nonce || '').split('.');
+  const fresh = Number(t) > now - NONCE_TTL && Number(t) <= now;
+  return fresh && request.headers.get('origin') === originOf(request, env)
+    && mac === await nonceMac(env, person, about, t);
+}
+
 async function authorize(request, env, url, now, who, head) {
   const form = request.method === 'POST' ? Object.fromEntries(await request.formData()) : null;
   let p = form || Object.fromEntries(url.searchParams);
@@ -332,17 +390,12 @@ async function authorize(request, env, url, now, who, head) {
     resource: p.resource || '',
   };
   if (!form) {
-    // The nonce ties the POST to this page, for this person: no cross-site approval.
-    const nonce = `${now}.${await sha256(`${env.TOKEN_KEY || ''}|${person.id}|${p.client_id}|${now}`)}`;
+    const nonce = await nonceFor(env, person, p.client_id, now);
     return consentResponse({
       head, client, redirect, person, params, nonce,
     });
   }
-  const [t, mac] = String(form.nonce || '').split('.');
-  const fresh = Number(t) > now - 10 * 60 * 1000 && Number(t) <= now;
-  const sameOrigin = request.headers.get('origin') === originOf(request, env);
-  if (!fresh || !sameOrigin
-    || mac !== await sha256(`${env.TOKEN_KEY || ''}|${person.id}|${p.client_id}|${t}`)) {
+  if (!await fromOurPage(request, env, person, p.client_id, form.nonce, now)) {
     return new Response('This approval page has expired. Start connecting again.\n', { status: 400 });
   }
   if (form.decision !== 'approve') {
@@ -382,10 +435,260 @@ async function issue(env, client, person, scope, now) {
   });
 }
 
+// The device flow (RFC 8628). Its page is under /api, behind Access; /oauth/device leads there.
+const DEVICE = '/api/oauth/device';
+
+/** A new user code, each letter as likely as the others. */
+function newUserCode() {
+  let code = '';
+  while (code.length < USER_LENGTH) {
+    const [byte] = crypto.getRandomValues(new Uint8Array(1));
+    // Past the last full round of the twenty letters, the first ones would come up more often.
+    if (byte < 256 - (256 % USER_LETTERS.length)) {
+      code += USER_LETTERS[byte % USER_LETTERS.length];
+    }
+  }
+  return code;
+}
+
+/** A user code as it is shown: `WDJB-MJHT`. */
+const shownCode = (code) => `${code.slice(0, 4)}-${code.slice(4)}`;
+/** What a person typed, as it was made: in capitals, without the dash or what they put for it. */
+const typedCode = (typed) => String(typed ?? '').toUpperCase().replace(/[^A-Z]/g, '');
+/** Keyed, as eight letters are few enough to try them all against a bare hash. */
+const userHash = (env, code) => hmac(env, code, 'oauth-user-code');
+
+/**
+ * Whether `key` did something too often within the minute. The binding counts every ask, so it is
+ * asked before the answer is known: a right code found after too many wrong ones is refused too.
+ */
+const tooOften = async (env, key) => !(await env.DEVICE_LIMIT.limit({ key })).success;
+
+/** The address a request comes from, for the limit: an IPv6 one's /64, which one network has. */
+function addressOf(request) {
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  if (!ip.includes(':')) {
+    return ip;
+  }
+  const [head, tail = []] = ip.split('::').map((s) => s.split(':').filter(Boolean));
+  const zeros = ip.includes('::') ? Array(Math.max(0, 8 - head.length - tail.length)).fill('0') : [];
+  return [...head, ...zeros, ...tail].slice(0, 4).join(':');
+}
+
+/**
+ * POST /oauth/device_authorization: a machine starts signing in. It gets the code it polls with,
+ * and the one its person types; D1 gets their hashes.
+ */
+async function startDevice(request, env, now) {
+  if (await tooOften(env, `start:${addressOf(request)}`)) {
+    const res = oauthError('slow_down', 'too many sign-ins started from this address: wait a minute', 429);
+    res.headers.set('retry-after', '60');
+    return res;
+  }
+  const p = await fieldsOf(request);
+  const client = await clientOf(env, p.client_id);
+  if (!client) {
+    return oauthError('invalid_client', 'unknown client', 401);
+  }
+  const device = random();
+  const user = newUserCode();
+  await env.DB.prepare(`INSERT INTO oauth_devices (hash, user_hash, client, scope, resource, city,
+      country, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(
+      await sha256(device),
+      await userHash(env, user),
+      client.id,
+      String(p.scope || SCOPE).slice(0, 300),
+      p.resource ? String(p.resource).slice(0, 300) : null,
+      request.cf?.city || null,
+      request.cf?.country || null,
+      iso(now, 0),
+      iso(now, DEVICE_TTL),
+    ).run();
+  // No verification_uri_complete, on purpose: with a link that brings its code, a victim would
+  // only have to click. Typing the code is what makes them look where it came from.
+  return json({
+    device_code: device,
+    user_code: shownCode(user),
+    verification_uri: `${originOf(request, env)}/oauth/device`,
+    expires_in: DEVICE_TTL,
+    interval: DEVICE_INTERVAL,
+  });
+}
+
+/** Where a sign-in was started, in words. */
+function placeOf({ city, country }) {
+  if (country === 'T1') {
+    return 'the Tor network';
+  }
+  let name = null;
+  try {
+    name = country && country !== 'XX' ? new Intl.DisplayNames(['en'], { type: 'region' }).of(country) : null;
+  } catch {
+    name = country;
+  }
+  return [city, name].filter(Boolean).join(', ') || 'unknown';
+}
+
+/** When it was started, in words: the page has no script to say it in the person's time zone. */
+function startedAt({ created_at: at }, now) {
+  const minutes = Math.floor((now - Date.parse(at)) / 60000);
+  const ago = minutes < 1 ? 'less than a minute ago' : `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  return `${ago} (${at.slice(11, 16)} UTC)`;
+}
+
+/** What the device page says of a code it cannot take, under the field. */
+const REFUSED = {
+  wrong: 'No sign-in is waiting for this code. Check it on your machine, or start again there: a code works for ten minutes.',
+  often: 'Too many codes. Wait a minute, then type the one your machine shows.',
+  stale: 'This page was open for too long. Type the code again.',
+};
+
+/** The device page's steps: the code, the question, and how it ended. */
+const DEVICE_STEPS = {
+  enter: ({ person, nonce, error }) => `<h1>Connect a machine without a browser</h1>
+<p>Type the code your machine shows. The program on it will act as <b>${esc(person.name || person.email)}</b>.</p>
+<div class="notice"><p><b>Only for a machine of your own, which shows the code right now.</b></p>
+<p>If somebody sent you a code, stop here: it would let them read the inbox and reply as you.</p></div>
+<form method="post" action="${DEVICE}"><input type="hidden" name="nonce" value="${esc(nonce)}">
+<label for="code">Code</label>
+<input id="code" class="code" name="user_code" maxlength="20" required autofocus autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="help"${error ? ' aria-invalid="true"' : ''}>
+<p class="help" id="help">${error ? esc(REFUSED[error]) : 'Eight letters. Capitals and the dash do not matter.'}</p>
+<div class="row"><button class="primary">Continue</button></div></form>`,
+
+  // Approve and Deny as on the consent page. There the host is the notice to check; here what
+  // approving a stranger's code does.
+  ask: ({
+    person, nonce, code, asked, now,
+  }) => `<h1>Let this machine act as you?</h1>
+<p>Whoever started this sign-in gets to read the inbox of your teams, and to reply, react and
+resolve as <b>${esc(person.name || person.email)}</b>.</p>
+<div class="notice"><p><b>Approve only if you started it yourself, just now, on a machine you control.</b></p>
+<p>Never approve a code somebody sent you, whoever they say they are: you would let them in as you.</p></div>
+<dl><dt>Code</dt><dd class="code">${esc(shownCode(code))}</dd>
+<dt>Started</dt><dd>${esc(startedAt(asked, now))}</dd>
+<dt>From (roughly)</dt><dd>${esc(placeOf(asked))}</dd>
+<dt>Calls itself</dt><dd><q><bdi>${esc(asked.name)}</bdi></q></dd></dl>
+<p class="mute">The place is that of its network: for a machine in a cloud, the data center.
+The program named itself, and nobody checked that name.</p>
+<form method="post" action="${DEVICE}"><input type="hidden" name="nonce" value="${esc(nonce)}"><input type="hidden" name="user_code" value="${esc(code)}">
+<div class="row"><button class="primary" name="decision" value="approve">Approve</button>
+<button class="danger" name="decision" value="deny">Deny</button></div></form>`,
+
+  approved: ({ person }) => `<h1>Approved</h1>
+<p>Your machine gets its key within a few seconds, and acts as <b>${esc(person.name || person.email)}</b> from then on.
+You can close this page.</p>`,
+
+  denied: () => `<h1>Denied</h1>
+<p>Nobody got access. You can close this page.</p>
+<p class="mute">If somebody sent you the code, they may have tried to get in as you: tell the admin team.</p>`,
+
+  gone: () => `<h1>This code no longer works</h1>
+<p>It was approved or denied already, or its ten minutes are over. Start again on your machine: it
+shows a new code.</p>`,
+};
+
+/** The device page's response, at `step` (`DEVICE_STEPS`). */
+export function deviceResponse({
+  head, step, status, headers, ...page
+}) {
+  return pageResponse(head, DEVICE_STEPS[step](page), { status, headers });
+}
+
+/** Approves or denies the sign-in of `code`: once, by whoever comes first, while it lasts. */
+async function decideDevice(env, person, hash, approved, now) {
+  const row = await env.DB.prepare(`UPDATE oauth_devices SET approved = ?, person = ?
+    WHERE user_hash = ? AND approved IS NULL AND expires_at > ? RETURNING approved`)
+    .bind(approved ? 1 : 0, person.id, hash, iso(now, 0)).first()
+    // Decided already, and by this person (a double click): what they decided then.
+    || await env.DB.prepare('SELECT approved FROM oauth_devices WHERE user_hash = ? AND person = ?')
+      .bind(hash, person.id).first();
+  if (!row) {
+    return 'gone';
+  }
+  return row.approved ? 'approved' : 'denied';
+}
+
+/**
+ * GET/POST /api/oauth/device: behind Access, so the person is known. GET asks for the code, a
+ * POST with one shows what waits for it, and a POST with a `decision` settles that. The code comes
+ * only from the form, typed: never from the address, which would also be logged.
+ */
+async function devicePage(request, env, now, who, head) {
+  const person = await who(request);
+  // `who` is the signed-in person also while an admin views the inbox as someone else (src/api.js
+  // `signedIn`). Were it ever the person viewed, they would get a token in their name.
+  if (!person || person.readonly) {
+    return new Response(person ? 'Not while viewing as someone else.\n' : 'Not a member of any ops team.\n', { status: 403 });
+  }
+  const enter = async (error, options) => deviceResponse({
+    head, step: 'enter', person, error, nonce: await nonceFor(env, person, 'device', now), ...options,
+  });
+  if (request.method === 'GET') {
+    return enter();
+  }
+  const form = Object.fromEntries(await request.formData().catch(() => new FormData()));
+  const code = typedCode(form.user_code);
+  const hash = await userHash(env, code);
+  // The question's nonce is of its code, so only a person who was shown the question answers it.
+  const about = form.decision ? `device|${hash}` : 'device';
+  if (!await fromOurPage(request, env, person, about, form.nonce, now)) {
+    return enter('stale', { status: 400 });
+  }
+  if (form.decision) {
+    const step = await decideDevice(env, person, hash, form.decision === 'approve', now);
+    return deviceResponse({
+      head, step, person, status: step === 'gone' ? 410 : 200,
+    });
+  }
+  if (await tooOften(env, `code:${person.id}`)) {
+    return enter('often', { status: 429, headers: { 'retry-after': '60' } });
+  }
+  const asked = await env.DB.prepare(`SELECT d.city, d.country, d.created_at, c.name
+    FROM oauth_devices d JOIN oauth_clients c ON c.id = d.client
+    WHERE d.user_hash = ? AND d.approved IS NULL AND d.expires_at > ?`)
+    .bind(hash, iso(now, 0)).first();
+  if (!asked) {
+    return enter('wrong', { status: 400 });
+  }
+  return deviceResponse({
+    head, step: 'ask', person, code, asked, now, nonce: await nonceFor(env, person, `device|${hash}`, now),
+  });
+}
+
+/** The token endpoint's answer to a poll with a device code. */
+async function redeemDevice(env, client, code, now) {
+  const hash = await sha256(String(code || ''));
+  const row = await env.DB.prepare('SELECT client, approved, expires_at FROM oauth_devices WHERE hash = ?')
+    .bind(hash).first();
+  if (!row || row.client !== client.id) {
+    return oauthError('invalid_grant', 'unknown or used device code');
+  }
+  if (row.expires_at <= iso(now, 0)) {
+    return oauthError('expired_token', 'nobody approved it in time: start again');
+  }
+  if (row.approved === 0) {
+    return oauthError('access_denied', 'the person declined');
+  }
+  if (row.approved) {
+    // Single use: of two polls at once, one deletes the row and gets the tokens.
+    const won = await env.DB.prepare(`DELETE FROM oauth_devices
+      WHERE hash = ? AND client = ? AND approved = 1 AND expires_at > ? RETURNING person, scope`)
+      .bind(hash, client.id, iso(now, 0)).first();
+    return won ? issue(env, client.id, won.person, won.scope, now)
+      : oauthError('invalid_grant', 'unknown or used device code');
+  }
+  // One write at most, and none for a poll too soon after the last that was not: a client that
+  // hammers costs reads. A second early is let through, as a client's sleep is never exact.
+  const { meta } = await env.DB.prepare(`UPDATE oauth_devices SET polled_at = ?
+    WHERE hash = ? AND (polled_at IS NULL OR polled_at <= ?)`)
+    .bind(iso(now, 0), hash, iso(now, 1 - DEVICE_INTERVAL)).run();
+  return meta.changes ? oauthError('authorization_pending', 'the person has not decided yet')
+    : oauthError('slow_down', `poll every ${DEVICE_INTERVAL} seconds, and 5 more after this`);
+}
+
 async function token(request, env, now) {
-  const type = request.headers.get('content-type') || '';
-  const p = type.includes('json') ? await request.json().catch(() => ({}))
-    : Object.fromEntries(await request.formData().catch(() => new FormData()));
+  const p = await fieldsOf(request);
   const client = await clientOf(env, p.client_id);
   if (!client) {
     return oauthError('invalid_client', 'unknown client', 401);
@@ -412,7 +715,10 @@ async function token(request, env, now) {
     }
     return issue(env, client.id, row.person, row.scope, now);
   }
-  return oauthError('unsupported_grant_type', 'authorization_code or refresh_token');
+  if (p.grant_type === DEVICE_GRANT && deviceOn(env)) {
+    return redeemDevice(env, client, p.device_code, now);
+  }
+  return oauthError('unsupported_grant_type', grantsOf(env, ['any']).join(' or '));
 }
 
 async function revoke(request, env) {
@@ -451,7 +757,8 @@ export const challenge = (request, env) => `Bearer resource_metadata="${originOf
 export async function oauth(request, env, url, { now = Date.now(), who, head } = {}) {
   const { pathname } = url;
   const publicPaths = ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp',
-    '/.well-known/oauth-authorization-server', '/oauth/register', '/oauth/token', '/oauth/revoke'];
+    '/.well-known/oauth-authorization-server', '/oauth/register', '/oauth/token', '/oauth/revoke',
+    '/oauth/device_authorization'];
   if (publicPaths.includes(pathname) && request.method === 'OPTIONS') {
     return cors(new Response(null, { status: 204 }));
   }
@@ -476,6 +783,22 @@ export async function oauth(request, env, url, { now = Date.now(), who, head } =
   if (pathname === '/oauth/revoke' && request.method === 'POST') {
     return cors(await revoke(request, env));
   }
+  if (deviceOn(env)) {
+    if (pathname === '/oauth/device_authorization' && request.method === 'POST') {
+      return cors(await startDevice(request, env, now));
+    }
+    if (pathname === '/oauth/device' && request.method === 'GET') {
+      // Short enough to type, and public only to lead to the page behind Access. Nothing of the
+      // query goes along: Access would drop it, and a code in a link is what the page is not for.
+      return new Response(null, {
+        status: 302,
+        headers: { location: `${originOf(request, env)}${DEVICE}`, 'cache-control': 'no-store' },
+      });
+    }
+    if (pathname === DEVICE && ['GET', 'POST'].includes(request.method)) {
+      return devicePage(request, env, now, who, head);
+    }
+  }
   if (pathname === '/oauth/authorize' && request.method === 'GET') {
     return startAuthorize(request, env, url, now);
   }
@@ -488,10 +811,14 @@ export async function oauth(request, env, url, { now = Date.now(), who, head } =
   return null;
 }
 
-/** Cron: codes and tokens that ran out. They can never be redeemed, and only pile up. */
+/**
+ * Cron: codes (the device flow's too) and tokens that ran out. They can never be redeemed, and
+ * only pile up.
+ */
 export async function pruneOauth(env, now = new Date()) {
   const at = now.toISOString();
   const codes = await env.DB.prepare('DELETE FROM oauth_codes WHERE expires_at < ?').bind(at).run();
+  const devices = await env.DB.prepare('DELETE FROM oauth_devices WHERE expires_at < ?').bind(at).run();
   const tokens = await env.DB.prepare('DELETE FROM oauth_tokens WHERE expires_at < ?').bind(at).run();
-  return { codes: codes.meta.changes, tokens: tokens.meta.changes };
+  return { codes: codes.meta.changes + devices.meta.changes, tokens: tokens.meta.changes };
 }
