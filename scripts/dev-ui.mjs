@@ -53,7 +53,8 @@
  * Browser Run takes the picture of (src/card.js; its cases are `cardCases` of
  * dev-ui-fixtures.mjs).
  * `GET /__dev/consent?case=<name>[&scheme=light|dark]` is the page that connects an agent
- * (src/oauth.js; its cases are `consentCases` of dev-ui-fixtures.mjs).
+ * (src/oauth.js; its cases are `consentCases` of dev-ui-fixtures.mjs), and `GET /__dev/device`,
+ * the same way, the one a machine without a browser signs in through (`deviceCases`).
  * `GET /__dev/menu` lists every page of the inbox Worker, and `?case=<name>` opens one with your
  * menu open (ui/menu.js, the same on each; its cases are `menuCases` of dev-ui-fixtures.mjs):
  * the inbox with a thread open, Teams, Customers, Topics, and with `--admin` Portal, COGS and
@@ -102,7 +103,7 @@ import { CHANNEL_REF } from '../src/markdown.js';
 import { ICONS } from '../src/icons.js';
 import { SOUNDS } from '../src/sound.js';
 import { pwa } from '../src/pwa.js';
-import { consentHead, consentResponse } from '../src/oauth.js';
+import { consentHead, consentResponse, deviceResponse } from '../src/oauth.js';
 import { releaseText } from '../src/agent/withheld.js';
 import {
   inboxHref, legacy as legacyAddress, pageOf, TALK_PATH, talkHref,
@@ -170,9 +171,10 @@ import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
 import { REVIEW_STAMP } from '../src/agent/topicreview.js';
 import {
-  AGENT, cardCases, consentCases, createStore, DRAFT_TRANSLATIONS, kbChats, linkPreviewFixture,
-  menuCases, OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED, TOPIC_FOUND,
-  TOPIC_REVIEWS, TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT, TOPIC_TEAMS,
+  AGENT, cardCases, consentCases, createStore, deviceCases, DRAFT_TRANSLATIONS, kbChats,
+  linkPreviewFixture, menuCases, OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED,
+  TOPIC_FOUND, TOPIC_REVIEWS, TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT,
+  TOPIC_TEAMS,
   TOPIC_HALF_MOVE, TOPIC_PREPARED,
   TRANSLATIONS, terminalStep,
 } from './dev-ui-fixtures.mjs';
@@ -4974,19 +4976,22 @@ const server = createServer(async (req, res) => {
       res.end(cardDocument(f, level, css, images));
       return;
     }
-    // The page that connects an agent (src/oauth.js), with its headers, CSP too: `?case=` one of
-    // `consentCases` (dev-ui-fixtures.mjs), `&scheme=light` or `dark` over UI_SCHEME. Its
-    // buttons post to /api/oauth/authorize, which the preview does not have.
-    if (url.pathname === '/__dev/consent') {
-      const cases = consentCases();
-      const name = url.searchParams.get('case') || 'remote';
+    // The pages that connect an agent (src/oauth.js), with their headers, CSP too: `?case=` one of
+    // `consentCases` or `deviceCases` (dev-ui-fixtures.mjs), `&scheme=light` or `dark` over
+    // UI_SCHEME. Their buttons post to /api/oauth/…, which the preview does not have.
+    if (url.pathname === '/__dev/consent' || url.pathname === '/__dev/device') {
+      const device = url.pathname === '/__dev/device';
+      const cases = device ? deviceCases() : consentCases();
+      const name = url.searchParams.get('case') || (device ? 'enter' : 'remote');
       if (!cases[name]) {
         res.writeHead(404, { 'content-type': 'text/plain' })
-          .end(`no consent case ${name}: ${Object.keys(cases).join(', ')}\n`);
+          .end(`no case ${name}: ${Object.keys(cases).join(', ')}\n`);
         return;
       }
       const head = consentHead(await scripts());
-      const page = consentResponse({ ...cases[name], head, person: store.me });
+      const page = (device ? deviceResponse : consentResponse)({
+        ...cases[name], head, person: store.me,
+      });
       const scheme = url.searchParams.get('scheme') || undefined;
       const html = schemed(await page.text(), scheme);
       res.writeHead(page.status, Object.fromEntries(page.headers)).end(html);

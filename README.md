@@ -123,6 +123,7 @@ still answer.
 | `GET /api/draft/translation?thread=&to=` | The thread's draft in language `to`, for reading it (it is sent as written): `{ to, draft: { for, from, text } \| null, failed }`, `for` the draft's version, `from` the language the model found it written in, `text` null where it is in `to` already; `draft` null when there is none. Asked whatever the thread's language, as a draft follows the customer's; kept as the messages' translations are. For those who may see the thread. |
 | `POST /mcp` | An MCP server (Streamable HTTP, protocol `2026-07-28`; 2025 clients via `initialize`), with its own OAuth (open client registration, consent behind Access). See "MCP server" below. |
 | `/.well-known/oauth-*`, `/oauth/authorize`, `/oauth/register`, `/oauth/token`, `/oauth/revoke`, `GET /api/oauth/consent/…`, `POST /api/oauth/authorize` | OAuth for MCP clients. |
+| `POST /oauth/device_authorization`, `GET /oauth/device`, `GET`/`POST /api/oauth/device` | The device flow (RFC 8628), for MCP clients on a machine without a browser: the machine starts it (`client_id`, optional `scope` and `resource`) and polls `/oauth/token`; the person opens `/oauth/device`, which leads to the page behind Access where they type the code, see what asks, and approve or deny. Off (404) without `DEVICE_LIMIT`. See "MCP server" below. |
 | `GET /oauth/client.json` | opspile's client ID metadata document, as the OAuth client of the agents' MCP servers: its client id at authorization servers that take one (`client_id_metadata_document_supported`), which fetch it. Public. |
 | `GET /api/agent?thread=`, `POST /api/agent/seed` | Whether a thread has an agent and what it is doing (its watermark, pending runs, and its latest `turn`: `{ state: working \| done \| failed, text, startedAt, endedAt }`, which the inbox shows under the thread's last message); share knowledge with an agent: `{ thread, text }` for a thread's agent, `{ team, org, text }` for the knowledge-base agent of a team and customer. `kb` (`team` or `org`, on either form) chooses the knowledge base, and the agent cannot write the other; `{ team, kb: "team", text }` needs no customer. Without it the agent decides. Only in their teams. See "Thread agents". |
 | `POST /api/agent/sidebar` | The sidebar: `{ thread, text }` (up to 8000 characters) to the thread's agent, in the inbox only, never posted to the platform. Answers `202` with the message; `409` where the thread has no agent. The agent answers once it is done with what it is doing, and cannot post, react or ask the admin bots while it does. The thread carries the conversation as `sidebar` (`id`, `role`: `person` or `agent`, `by`, `body`, `state`, `reply_to`, `at`; on an answer `to`, whom it answers, and `unseen`, whether they have not seen it), and `agent`, whether it has an agent. Only who may see the thread: every internal user, who may work it, and whoever talked in its sidebar before (`maySee`, `src/shares.js`), so a channel that moves away does not take the conversation from someone not Adobe's; `404` for anyone else. See "Thread agents" in ARCHITECTURE. |
@@ -181,6 +182,7 @@ Nothing below is committed; set it on the Worker.
 | `ACCESS_TEAM_DOMAIN` | var | `https://<team>.cloudflareaccess.com` |
 | `LEASE_LIMIT` | rate limiter | Optional. Set deploy variable `LEASE_RATE_NAMESPACE` to a dedicated rate-limiter namespace to enable native session enrollment and limit public upgrades (12 per minute per object at the edge). No operator secret in the Worker. Leave unset without compatible WASI and native slicc releases. |
 | `PREVIEW_LIMIT` | rate limiter | Optional. Set deploy variable `PREVIEW_RATE_NAMESPACE` to a rate-limiter namespace of its own (a number no other limiter of the account uses) to limit the public previews under `/preview/` to 60 requests a minute per address and data center. Without it they answer without a limit. |
+| `DEVICE_LIMIT` | rate limiter | Optional. Set the deploy variable `DEVICE_RATE_NAMESPACE` (a repository variable, for CI's deploy) to a rate-limiter namespace of its own, a whole number no other limiter of the account uses, to let MCP clients without a browser sign in with a code ("MCP server", below). It limits the codes one person types and the sign-ins one address (of IPv6, one /64) starts to 10 a minute each, per Cloudflare location. Without it that sign-in is off and not in the discovery document: codes could be guessed |
 | `ACCESS_AUD` | var | Audience tag of the Access application in front of `/inbox` and `/api` |
 | `AGENT_MODEL` | var | Optional: the Bedrock inference profile the thread agents start with and fall back to, e.g. `us.anthropic.claude-opus-5-5`. It is the model they run until the admin team sets others on the Models page (docs/ARCHITECTURE.md, "The models' lineup"), and says their geography. Agents are off without it. |
 | `AGENT_CHANNELS` | var | Optional: comma-separated channel ids (Slack or Teams) where thread agents run until someone turns them off on the team's page (Teams, **Thread agents**, which also turns them on elsewhere) |
@@ -545,6 +547,66 @@ in your menu, which takes a script. `npm run ui:dev` shows it at `/__dev/consent
 tokens are stored hashed in D1 (`oauth_*`, migration 0015); an access token lives an hour.
 `/mcp` itself is **not** behind Access; it takes these tokens (or an Access assertion, for
 `cloudflared access curl`). Connect a client to `<origin>/mcp`.
+
+**From a machine without a browser** (a VM, a container), a client signs in with the device flow
+(RFC 8628), where the inbox has it on (`DEVICE_LIMIT`). It asks `/oauth/device_authorization` for a
+code and shows it. On any other computer, the person opens `<origin>/oauth/device`, signs in, types
+the code, sees when, from about where and by what name it was started, and approves or denies; the
+client meanwhile polls `/oauth/token`. The code lasts ten minutes, and is approved or denied once,
+by one person, and redeemed once, by the client that started it. A client with nothing but this flow
+registers without `redirect_uris`, with the device flow in its `grant_types`, and can then never use
+the authorization code flow; a client registered with redirect URIs may use both.
+
+Only approve a code of a machine you control, which you started just now: whoever started it reads
+the inbox and replies as you. A stranger's code is the known attack on this flow, and there is no
+host to show, as the consent page does. So, by decision, there is **no
+`verification_uri_complete`**: a link that brings its code would take one click of whoever it is sent
+to, and the page takes none from its address either; the person types it. The page says what an
+approval gives away, and calls the client's name its own claim. A person gets 10 tries a minute at a
+code, the right one after them refused too; D1 has only hashes of both codes. While an admin views
+the inbox as someone else, what they approve is theirs, never that person's. `npm run ui:dev` shows
+the page at `/__dev/device` (`?case=`).
+
+Many MCP clients cannot do the device flow themselves. Get the token as below, and give it to them as
+the header `Authorization: Bearer <access token>`. The access token lasts **an hour**. The refresh
+token lasts **30 days** and is replaced at every use: keep the new one each time, the old one is used
+up. With `curl` and `jq`:
+
+```sh
+origin=https://inbox.example.com             # your inbox
+grant=urn:ietf:params:oauth:grant-type:device_code
+umask 077                                    # the files are yours alone
+
+# Register, once.
+client=$(curl -s "$origin/oauth/register" -H 'content-type: application/json' \
+  -d "{\"client_name\":\"Agent on $(hostname)\",\"grant_types\":[\"$grant\"]}" | jq -r .client_id)
+
+# Start, and show the code to type.
+start=$(curl -s "$origin/oauth/device_authorization" -d "client_id=$client")
+echo "$start" | jq -r '"Open \(.verification_uri) and type \(.user_code)"'
+
+# Poll, until it is approved.
+every=$(echo "$start" | jq -r .interval)
+while sleep "$every"; do
+  curl -s "$origin/oauth/token" -d "grant_type=$grant" -d "client_id=$client" \
+    -d "device_code=$(echo "$start" | jq -r .device_code)" > tokens.json || continue
+  case $(jq -r .error tokens.json) in
+    authorization_pending) ;;
+    slow_down) every=$((every + 5)) ;;
+    null) echo 'Signed in.'; break ;;
+    *) jq -r .error_description tokens.json; break ;;
+  esac
+done
+
+# Call /mcp.
+curl -s "$origin/mcp" -H "authorization: Bearer $(jq -r .access_token tokens.json)" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}'
+
+# Refresh, at any time within the 30 days.
+curl -sf "$origin/oauth/token" -d grant_type=refresh_token -d "client_id=$client" \
+  -d "refresh_token=$(jq -r .refresh_token tokens.json)" > new.json && mv new.json tokens.json
+```
 
 ### Thread agents
 

@@ -864,6 +864,18 @@ account up again keeps the say. Its messages stay a bot's: they are not counted 
 answer the customer, `last_staff`), and the agents fence them as every bot's
 (`untrusted` in `src/agent/deliver.js`, which trusts staff people only).
 
+The opspile app's own accounts are Adobe's by themselves, and nobody is asked: the ones
+`appAccounts` (`src/ownposts.js`) names, the same as for the prompt-injection check ("Prompt
+injection", below), on every platform. They are kept as `ours` 1 with `ours_by` `opspile`
+(`BY_APP`), from the account's first message on (`claimOwn`, in the normalizer), whatever an admin
+said of one before. The cron (`settleOwnBots`, job `ownBots`, every twenty minutes) settles the
+ones written before that and the ones whose platform could not say then, with their messages, and
+looks at the messages of one again for a day, for those being normalized meanwhile
+([OwnBot.tla](models/OwnBot.tla)). A lookup that failed is no answer: nothing is stored, and a
+message waits two seconds for one at most. In the admin team's inbox the account is a resolved
+thread that says it is opspile's own; its name and picture can be changed there, whose it is
+cannot (`PUT /api/admin/bots` answers 409).
+
 **Adobe's accounts that say nothing of whose they are.** Some accounts are staff by themselves
 (`identities.staff`), but nothing their platform says tells who uses one:
 
@@ -5247,7 +5259,8 @@ app's account on the platform (the Slack app's bot user, from `auth.test`; the T
 author (`author_key`), and a person's post as the app is in `app_posts` too. The agent reads them
 as the app's, and the inbox never shows one withheld: a row the agent kept of one before is not
 shown, and the agent forgets it, and its verdict, the next time it reads the post. Other bots,
-Adobe's too, are checked as before. An account that cannot be looked up (Slack down) is no
+Adobe's too, are checked as before: the exemption goes by these accounts, not by `identities.ours`,
+though the app's own accounts are Adobe's as well ("Adobe's bots", above). An account that cannot be looked up (Slack down) is no
 answer: the post is checked as any bot's until it can.
 
 A person who may work the thread can let the agent read a withheld message (`src/agent/withheld.js`).
@@ -7258,7 +7271,7 @@ what opspile knows about the person: name, picture, platform account, job title 
 domain, ops teams, the channel's org, and above all who they are to us:
 
 - **Adobe**: staff (a person marked staff, or a mail domain in `STAFF_DOMAINS`); a bot an
-  admin said is Adobe's is staff too, but its card still says **Bot**;
+  admin said is Adobe's, or the opspile app's own, is staff too, but its card still says **Bot**;
 - **Partner**: their mail domain, or a parent domain, is a partner's (agencies and system
   integrators; "Partner domains" below), and the card names the partner;
 - **Customer**: anyone else; the card notes when their domain is not the usual customer

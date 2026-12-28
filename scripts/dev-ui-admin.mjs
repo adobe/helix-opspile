@@ -27,6 +27,7 @@ import {
   addNote, requestEntries, requestThread, resolveRequest,
 } from '../src/requestthreads.js';
 import { isRequestKey } from '../src/requestkeys.js';
+import { BY_APP } from '../src/ourbots.js';
 import { d1, PORTAL as PORTAL_MIGRATIONS } from '../test/d1.js';
 import * as portalPlatform from '../src/portal/platform.js';
 import { IMAGES, layerNames } from './computer-images.mjs';
@@ -869,10 +870,11 @@ function seedMemberSuggestions(DB) {
 
 /**
  * The bots under the admin page's Requests (src/ourbots.js): the fake inbox's bots with their
- * messages, Alertmanager and opspile waiting for an admin to say whose they are, one an admin said
- * is Adobe's (Provisioning Agent, on Adobe's side in its thread, which an admin also
- * named and gave a picture: on Teams it posts as its registration, `provisioning-agent`, with
- * none), and one external that only posts alerts, only mentioned. Made up.
+ * messages, Alertmanager waiting for an admin to say whose it is, opspile's own account, which is
+ * Adobe's with nobody asked, one an admin said is Adobe's (Provisioning Agent, on Adobe's side in
+ * its thread, which an admin also named and gave a picture: on Teams it posts as its registration,
+ * `provisioning-agent`, with none), and one external that only posts alerts, only mentioned.
+ * Made up.
  */
 function seedBots(DB, store) {
   const db = DB.sqlite;
@@ -888,7 +890,9 @@ function seedBots(DB, store) {
       picture: '/icon-192.png',
     },
     { name: 'Alertmanager', source: 'slack', id: 'B0ALERTMANAGER' },
-    { name: 'opspile', source: 'slack', id: 'B0OPSPILE' },
+    {
+      name: 'opspile', source: 'slack', id: 'B0OPSPILE', ours: 1, at: 5, own: true,
+    },
     {
       name: 'Deploy Notifier', handle: 'deploy', source: 'teams', id: 'BOT-DEPLOY', ours: 0, at: 9, alerts: 1,
     },
@@ -928,7 +932,7 @@ function seedBots(DB, store) {
           b.handle || null,
           new Date().toISOString(),
           b.ours ?? null,
-          said && saidBy.email,
+          b.own ? BY_APP : said && saidBy.email,
           said,
           b.posts ? b.name : null,
           b.picture || null,

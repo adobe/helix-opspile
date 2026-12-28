@@ -241,6 +241,13 @@ function resources(mode: string | undefined) {
         namespace: process.env.PREVIEW_RATE_NAMESPACE, simple: { limit: 60, period: 60 },
       }),
     } : {}),
+    // The device sign-in of MCP clients (src/oauth.js), opt-in the same way: the codes one person
+    // types and the sign-ins one address starts, a minute. Off without it: codes could be guessed.
+    ...(process.env.DEVICE_RATE_NAMESPACE ? {
+      DEVICE_LIMIT: bindings.rateLimit({
+        namespace: process.env.DEVICE_RATE_NAMESPACE, simple: { limit: 10, period: 60 },
+      }),
+    } : {}),
     RAW: bindings.r2({ name: `helix-opspile-raw${suffix}` }),
     CHANNELS: bindings.r2({ name: `helix-opspile-channels${suffix}` }),
     // Copies of the files attached to messages, for agents' computers (src/threadfiles.js).

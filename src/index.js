@@ -10,7 +10,6 @@
  * governing permissions and limitations under the License.
  */
 
-import { accessEmail } from './access.js';
 import {
   legacy as legacyAddress, pageOf, TALK_PATH, talkHref,
 } from './address.js';
@@ -23,8 +22,9 @@ import { refreshMirrors } from './agent/repos.js';
 import { sweepFeedback } from './agent/feedback.js';
 import { agentStub } from './agent/stub.js';
 import { pollWatches } from './watches.js';
-import { api, personByEmail } from './api.js';
+import { api, signedIn } from './api.js';
 import { syncInstalledBots } from './bots.js';
+import { settleOwnBots } from './ourbots.js';
 import { listDead, pruneDead, redrive } from './deadjobs.js';
 import { sweepLabels } from './label.js';
 import { queueTopicBackfills } from './topicbackfill.js';
@@ -220,6 +220,10 @@ function cronJobs(controller, env) {
     bots: () => syncInstalledBots(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', bots: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', bots: 'error', error: e.message }))),
+    // The opspile app's own accounts, which are Adobe's without an admin saying so.
+    ownBots: () => settleOwnBots(env)
+      .then((r) => console.log(JSON.stringify({ route: 'cron', ownBots: r })))
+      .catch((e) => console.error(JSON.stringify({ route: 'cron', ownBots: 'error', error: e.message }))),
     // The poller's own alarm keeps it polling; this starts it, and restarts a stopped one.
     discord: async () => {
       if (env.DISCORD && discordEnabled(env)) {
@@ -482,10 +486,7 @@ const handlers = {
     // is under /api, behind Access.
     const oauthResponse = await oauth(request, env, url, {
       head: CONSENT_HEAD,
-      who: async (r) => {
-        const email = await accessEmail(r, env);
-        return email ? personByEmail(env, email) : null;
-      },
+      who: (r) => signedIn(r, env),
     });
     if (oauthResponse) {
       return oauthResponse;

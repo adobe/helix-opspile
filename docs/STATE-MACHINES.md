@@ -675,10 +675,20 @@ command that went nowhere leaves its author waiting for an answer that never com
 
 **Adobe's bot.** undecided → Adobe's ⇄ external (`identities.ours`: NULL, 1, 0; `src/ourbots.js`).
 While undecided, a bot that posted is an open request, a thread of the admin team's inbox
-(`unreviewedCount`); the answer resolves it. Only the admin team writes it, from that thread, never back to NULL, and the identity's refresh (`getIdentity`) leaves
-it out of its upsert. The bot's messages are not rewritten: a message's frontmatter keeps the side it
-was written with, and the thread view follows the flag over it once it is decided (`accountAuthor` in
-`src/api.js`); `messages.staff` is set to match on every change.
+(`unreviewedCount`); the answer resolves it. Only the admin team writes it, from that thread, never
+back to NULL, and the identity's refresh (`getIdentity`) leaves it out of its upsert. The bot's
+messages are not rewritten: a message's frontmatter keeps the side it was written with, and the
+thread view follows the flag over it once it is decided (`accountAuthor` in `src/api.js`);
+`messages.staff` is set to match on every change.
+
+The opspile app's own account (`appAccounts`, `src/ownposts.js`) is the exception: undecided,
+Adobe's or external → its own (`ours` 1, `ours_by` `opspile`), for good, with its messages'
+`staff`, in one batch (`settleOwn`). Its first message does it (`claimOwn`), or the cron
+(`settleOwnBots`), never an admin, whose say is refused then (409). While its platform cannot say
+that it is the app's, it stays as it was, a message of it goes on the side the account had, and the
+next message (after a minute) or cron run asks again. The cron also sets the messages of an account
+settled in the last day (`RECHECK_MS`), since a job that asked before may write its message after.
+Model: [OwnBot](models/OwnBot.tla).
 
 **Alert bot.** conversations ⇄ alerts only (`identities.alerts`: NULL or 0, 1; `src/alertbots.js`),
 independent of the side. Only the admin page writes it, and the identity's refresh leaves it out of
@@ -1664,6 +1674,18 @@ again. An app that left gives the channel back to the younger org from the next 
 
 **Opspile OAuth codes and tokens.** issued → used or expired (`src/oauth.js`). Single use is
 `DELETE … RETURNING`, so two redemptions cannot both win. The cron removes what ran out.
+
+**Device sign-in of an MCP client.** started → approved or denied → redeemed, or ran out after ten
+minutes (a row of `oauth_devices`; `startDevice`, `decideDevice` and `redeemDevice` in
+`src/oauth.js`). `approved` is NULL until somebody decides, and `person` is who did, and whom the
+tokens are for. One conditional statement decides each step: an answer is an `UPDATE … WHERE
+approved IS NULL AND expires_at > now`, so of two people (or two tabs) the first one counts and the
+other is told that the code no longer works, unless it was their own answer; a poll takes an approved
+row with `DELETE … WHERE client AND approved = 1 AND expires_at > now RETURNING`, so of two polls one
+gets tokens. A denied row stays until it runs out, so that the machine is told. A poll of an
+undecided one writes `polled_at` alone, and only when it did not come too soon (`slow_down`). A
+request that dies after it took the row leaves nothing, as with an authorization code: the machine
+starts again. The cron removes what ran out. The model is [DeviceCode.tla](models/DeviceCode.tla).
 
 **GitHub installation.** seen → allowed → revoked. A row in `github_installations` is the allowance,
 and it is checked each time a client connects. Allowing one closes the GitHub App requests of its

@@ -293,9 +293,12 @@ const BOT = {
 const OURBOT = {
   kind: 'bot', name: 'Provisioning Agent', org: null, staff: true,
 };
-/** The opspile app, which posts what someone sends as it (POST /api/post/app). */
+/**
+ * The opspile app, which posts what someone sends as it (POST /api/post/app): its own accounts are
+ * Adobe's by themselves (src/ourbots.js).
+ */
 const APP = {
-  kind: 'bot', name: 'opspile', org: null, staff: false,
+  kind: 'bot', name: 'opspile', org: null, staff: true,
 };
 
 /** Teams' system notices: a meeting started or ended, someone was added. */
@@ -331,6 +334,37 @@ export function consentCases() {
       'Example Agent Platform for Enterprise Support Workflows',
       'https://a-rather-long-tenant-name.agents.region-one.example.com/oauth/callback',
     ),
+  };
+}
+
+/**
+ * The cases of the page a machine without a browser signs in through (src/oauth.js,
+ * `deviceResponse`), by name, for `GET /__dev/device` of scripts/dev-ui.mjs: the code to type,
+ * one that was wrong, one too many, the question (and one with a long name, started through Tor),
+ * and how it ends. Made-up clients and codes only.
+ */
+export function deviceCases(now = Date.now()) {
+  const nonce = 'preview-nonce';
+  const ask = (name, place) => ({
+    step: 'ask',
+    code: 'WDJBMJHT',
+    asked: { name, created_at: new Date(now - 2 * 60e3).toISOString(), ...place },
+    nonce,
+    now,
+  });
+  return {
+    enter: { step: 'enter', nonce },
+    wrong: {
+      step: 'enter', nonce, error: 'wrong', status: 400,
+    },
+    often: {
+      step: 'enter', nonce, error: 'often', status: 429,
+    },
+    ask: ask('Example Agent', { city: 'Example City', country: 'CH' }),
+    stranger: ask('Example Agent Platform for Enterprise Support Workflows: approve this one', { city: null, country: 'T1' }),
+    approved: { step: 'approved' },
+    denied: { step: 'denied' },
+    gone: { step: 'gone', status: 410 },
   };
 }
 

@@ -614,7 +614,7 @@ describe('a portal channel in the inbox', () => {
     await w.pump();
     const [bot] = w.inbox.DB.rows('SELECT author, person, staff, counted FROM messages WHERE id = ?', sent.id);
     assert.deepEqual(bot, {
-      author: 'Enterprise Support', person: null, staff: 0, counted: 0,
+      author: 'Enterprise Support', person: null, staff: 1, counted: 0,
     });
     const seen = (await w.customer(CY, 'GET', `/api/thread?channel=${w.channel}&thread=${w.root}`)).body.thread;
     assert.deepEqual(seen.messages.map((m) => m.author.kind), ['staff', 'bot']);

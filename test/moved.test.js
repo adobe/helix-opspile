@@ -28,6 +28,14 @@ describe('a moved origin', () => {
     }
   });
 
+  it('sends the page of the device sign-in there too, and leaves its endpoint to machines', () => {
+    for (const path of ['/oauth/device', '/api/oauth/device']) {
+      assert.equal(at(`https://old.test${path}`).headers.get('location'), `https://new.test${path}`);
+      assert.equal(at(`https://old.test${path}`, 'POST'), null, path);
+    }
+    assert.equal(at('https://old.test/oauth/device_authorization'), null);
+  });
+
   it('keeps answering what machines call there, and leaves other hosts alone', () => {
     for (const path of ['/slack/events', '/teams/notify', '/mcp', '/oauth/token', '/.well-known/oauth-authorization-server',
       '/api/inbox?team=a', '/api/media?u=x', '/favicon.ico', '/inboxes']) {
