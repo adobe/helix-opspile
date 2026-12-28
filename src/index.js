@@ -34,7 +34,9 @@ import { discordEnabled } from './discord.js';
 import { runDreams } from './dreams.js';
 import { keepExperimentStates } from './experimentstates.js';
 import { json, text } from './http.js';
-import { cardResponse, teamsPreview } from './card.js';
+import {
+  cardResponse, PREVIEW_PATH, teamsPreview, unfurlerPreview,
+} from './card.js';
 import { CARD_CSS } from './cardstyle.js';
 import { ICONS } from './icons.js';
 import { SOUNDS } from './sound.js';
@@ -399,6 +401,11 @@ const handlers = {
       return await cardResponse(request, env, url, CARD_CSS, {
         waitUntil: ctx && ((p) => ctx.waitUntil(p)),
       }) || text('not found\n', 404);
+    }
+    // A page's preview for the unfurlers known by their user agent (src/card.js): public, outside
+    // Access, and nothing but previews.
+    if (pathname.startsWith(PREVIEW_PATH)) {
+      return unfurlerPreview(request, env, url);
     }
     if (request.method === 'POST' && (pathname === '/teams/notify' || pathname === '/teams/lifecycle')) {
       return teamsNotify(request, url, env, ctx);

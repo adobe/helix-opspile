@@ -4565,15 +4565,16 @@ thread there, at the message, as a notification's click does; the other pages lo
 
 A link to a thread of the inbox, shared in Slack or Teams, shows a card of its key facts: a 1200 by
 630 PNG (`src/card.js`), which Browser Run draws from a page of its own (`cardDocument`, styled by
-`ui/spectrum-card.css`; `npm run ui:dev` shows it at `/__dev/card?case=<name>[&level=brief]`) and
-`GET /card/<token>.png` serves without a sign-in. The token names the thread, the card's level and
-when it was made, signed with a key derived from `TOKEN_KEY`; the card says what the thread is now,
-to whoever has its address, so a full card's token shows it for 30 days (`FULL_MAX_AGE_MS`) and then
-answers 404, the brief one's for as long as the thread is there. Slack keeps its own copy of an
-unfurl's picture. The data center keeps each picture by the hash of its page, so a card is drawn
-once for as long as nothing on it changes (some 150 ms of browser time, `browser_run` in COGS).
+`ui/spectrum-card.css`; `npm run ui:dev` shows it at
+`/__dev/card?case=<name>[&level=brief|reduced]`) and `GET /card/<token>.png` serves without a
+sign-in. The token names the thread, the card's level and when it was made, signed with a key
+derived from `TOKEN_KEY`; the card says what the thread is now, to whoever has its address, so a
+full card's token shows it for 30 days (`FULL_MAX_AGE_MS`) and then answers 404, the other two's for
+as long as the thread is there. Slack keeps its own copy of an unfurl's picture. The data center
+keeps each picture by the hash of its page, so a card is drawn once for as long as nothing on it
+changes (some 150 ms of browser time, `browser_run` in COGS).
 
-A card has two levels, each with its own token, so the brief card's token never opens the full one:
+A card has three levels, each with its own token, so no level's token ever opens another's card:
 
 - **full**: the customer with its icon, the platform, the channel, the team, the title, its state
   (`stateOf`: who it waits on as `waitingOn` says, else *Open*, or *Resolved*: a thread where Adobe
@@ -4587,7 +4588,13 @@ A card has two levels, each with its own token, so the brief card's token never 
   team) and what is nobody's words, name or face: its state as its headline (`headlineOf`: *Waiting
   on Adobe*, *Open request*, *Resolved incident*), its kind and urgency, how many messages and
   people, whether Adobe or the customer wrote last, when. No title, channel, name, picture of anyone
-  or technology (`briefOf`).
+  or technology (`briefOf`);
+- **reduced**: the customer's name and icon, the platform, how many messages and when the last one
+  was, under a neutral headline (*Acme Corp thread on Teams*, *Thread on Teams*). It is public (see
+  "Unfurlers known by their user agent" below), so it says nothing of what opspile or Adobe makes of
+  the thread: not the team, kind, urgency or state (the card's edge has no color of one), nor who
+  wrote last. `reducedFacts` reads no more than it says, and of the thread asked for alone, not of
+  the group it was re-threaded into, which is opspile's word too.
 
 The customer's icon is the inbox's: its `orgs.icon`, else the favicon of its usual mail domain, its
 confirmed partners' left out (`orgMailDomains`), as most customers have no `orgs.icon`.
@@ -4635,6 +4642,20 @@ and Access"). For a GET of a page of the inbox from there without an Access sign
 answers Open Graph tags instead of the page: the brief card, its kind, urgency, messages and time as
 the description; for any other page, only the inbox's name. A person signed in from there gets the
 page. `/api` refuses every request without a verified sign-in, so the bypass opens nothing else.
+
+**Unfurlers known by their user agent** (`unfurlerPreview`). bb and DoubbleVision unfurl links with
+a plugin on their servers, which calls from changing addresses and says who it is in its user agent
+alone (`UNFURLER_AGENT`). Access cannot look at that, so a URL Rewrite rule, which runs before it,
+sends their GET and HEAD of `/inbox/…` to `/preview/inbox/…`, outside the Access application
+(README, "Inbox and Access", has the rule and how to check it). Anybody can send that user agent,
+and a thread's address is its platform's ids (`readInbox` ignores the customer in it), which
+everyone in its channel has, customers too. So whoever asks there, signed in or not and from Teams'
+addresses too, gets the reduced card at most, and there is nothing to find out by trying: a thread
+that is not there, one with no message left, a request of the admin inbox and any other page answer
+the same page, the inbox's name, with the same status and headers. The Worker answers 404 without
+the user agent, against noise, not as protection. `PREVIEW_LIMIT` (optional) limits the requests per
+address, before anything is looked up; when it is missing or fails, the path answers without a
+limit.
 
 ### Steering reactions
 

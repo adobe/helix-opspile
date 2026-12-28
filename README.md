@@ -31,7 +31,8 @@ still answer.
 | Route | Purpose |
 | --- | --- |
 | `POST /slack/events`, `POST /slack/events/<name>` | Slack Events API request URL: of the first Slack app, and of the app of another Slack org named `<name>` in `SLACK_APPS` ([Slack orgs](#slack-orgs)), each verified with its own signing secret. Rejects requests without a valid signature (401). Answers `url_verification`; stores every event callback in pile 1 (without Slack's verification `token`) before acknowledging it, and answers 500 if that fails so Slack retries. A `link_shared` event (a message with a link to a thread of the inbox) is answered with `chat.unfurl` after that: the thread's card and a line under it, when whoever shared it may see it; the full card in a conversation whose every member is Adobe's, the brief one where Slack does not say who is in it (or it is too large to know), nothing in one with anyone outside Adobe, a guest who never wrote too (`src/unfurl.js`, see "Link previews" in docs/ARCHITECTURE.md). |
-| `GET /card/<token>.png` | A thread's link preview card (`src/card.js`): a 1200×630 PNG of its key facts, the customer's icon and (the full card only) the faces of who wrote in it, which Browser Run draws (`BROWSER_RUN_TOKEN`) and the data center keeps for as long as nothing on it changes. Public, outside Access: the token, signed with a key of `TOKEN_KEY`'s, names the thread and the level (`full` for Slack's unfurls in conversations of Adobe's people only, for 30 days; `brief` for Teams' previews and the Slack conversations whose members the app cannot know), and only the unfurls and the preview pages carry one. 404 for any other token, 503 where Browser Run drew nothing. |
+| `GET /card/<token>.png` | A thread's link preview card (`src/card.js`): a 1200×630 PNG of its key facts, the customer's icon and (the full card only) the faces of who wrote in it, which Browser Run draws (`BROWSER_RUN_TOKEN`) and the data center keeps for as long as nothing on it changes. Public, outside Access: the token, signed with a key of `TOKEN_KEY`'s, names the thread and the level (`full` for Slack's unfurls in conversations of Adobe's people only, for 30 days; `brief` for Teams' previews and the Slack conversations whose members the app cannot know; `reduced` for the unfurlers known by their user agent), and only the unfurls and the preview pages carry one. 404 for any other token, 503 where Browser Run drew nothing. |
+| `GET /preview/inbox/…` | The preview page of `/inbox/…` for the link unfurlers known by their user agent (`unfurlerPreview` in `src/card.js`): Open Graph tags with a thread's reduced card, the inbox's name for anything else. Public, outside Access; a URL Rewrite rule sends their requests here ([Unfurlers' link previews](#inbox-and-access)). 404 without the user agent, 429 over `PREVIEW_LIMIT`. |
 | `POST /teams/notify` | Microsoft Graph change-notification URL. Echoes `validationToken`. Drops notifications whose `clientState` is not `GRAPH_CLIENT_STATE`, stores the rest in pile 1, answers 202, then fetches and stores the message. Its log line has how long each step took (`steps`: `body`, `hash`, `r2`, `queue`) and in all (`ms`); a step over 1.5 s is logged while it runs (`slow`, with the notification's resource), since Graph cancels a notification it has had no answer to within seconds. |
 | `POST /teams/lifecycle` | Graph lifecycle-notification URL. Stores lifecycle notifications the same way, then renews (`reauthorizationRequired`) or recreates (`subscriptionRemoved`) the subscription. `missed` starts a catch-up of the last two hours. |
 | `GET /` | Redirects to `/inbox`. |
@@ -179,6 +180,7 @@ Nothing below is committed; set it on the Worker.
 | `STAFF_DOMAINS` | var | Comma-separated mail domains whose people count as staff (so do the Teams host tenant's own `owner_…` admin accounts, whatever their domain: `isHostAdmin` in `src/lookup.js`) |
 | `ACCESS_TEAM_DOMAIN` | var | `https://<team>.cloudflareaccess.com` |
 | `LEASE_LIMIT` | rate limiter | Optional. Set deploy variable `LEASE_RATE_NAMESPACE` to a dedicated rate-limiter namespace to enable native session enrollment and limit public upgrades (12 per minute per object at the edge). No operator secret in the Worker. Leave unset without compatible WASI and native slicc releases. |
+| `PREVIEW_LIMIT` | rate limiter | Optional. Set deploy variable `PREVIEW_RATE_NAMESPACE` to a rate-limiter namespace of its own (a number no other limiter of the account uses) to limit the public previews under `/preview/` to 60 requests a minute per address and data center. Without it they answer without a limit. |
 | `ACCESS_AUD` | var | Audience tag of the Access application in front of `/inbox` and `/api` |
 | `AGENT_MODEL` | var | Optional: the Bedrock inference profile the thread agents start with and fall back to, e.g. `us.anthropic.claude-opus-5-5`. It is the model they run until the admin team sets others on the Models page (docs/ARCHITECTURE.md, "The models' lineup"), and says their geography. Agents are off without it. |
 | `AGENT_CHANNELS` | var | Optional: comma-separated channel ids (Slack or Teams) where thread agents run until someone turns them off on the team's page (Teams, **Thread agents**, which also turns them on elsewhere) |
@@ -311,6 +313,48 @@ any other page. The service says neither who shares the link nor where, so Teams
 `/api` stays the Worker's to refuse, as for every request without a verified sign-in. Slack's link
 expander has no published addresses (it calls from AWS's, changing); Slack's previews come from
 the opspile app's unfurls instead ("Link previews" in docs/ARCHITECTURE.md).
+
+**Unfurlers' link previews.** bb and DoubbleVision ask for a link's preview from their servers, from
+changing addresses, with a user agent that contains `(DoubbleVision Unfurler
++https://github.com/trieloff/bb)`. An Access policy cannot look at a user agent, so a **URL Rewrite
+rule** of the inbox's zone (*Rules*, *Transform Rules*), which runs before Access, sends their
+requests to `/preview/inbox/…`, outside the application (which covers `/inbox`, `/api` and
+`/spectrum`, and must not cover `/preview`). When incoming requests match:
+
+```
+(http.host eq "<inbox host>"
+  and http.request.method in {"GET" "HEAD"}
+  and starts_with(http.request.uri.path, "/inbox/")
+  and http.user_agent contains "(DoubbleVision Unfurler +https://github.com/trieloff/bb)"
+  and not ip.src in {52.112.0.0/14 52.122.0.0/15})
+```
+
+Then rewrite the path, *Dynamic*, to `concat("/preview", http.request.uri.path)`, and *Preserve* the
+query. The last condition leaves Teams' addresses their brief card, whatever user agent they send.
+
+Anybody can send this user agent, so what is there is public: a thread's reduced card (the
+customer's name and icon, the platform, how many messages, when the last one was), or the inbox's
+name for a thread that is not there and any other page, alike. The Worker answers 404 without the
+user agent, which is less noise and no protection. Deploy the Worker first, then create the rule,
+and check it with a thread's address:
+
+```sh
+HOST=https://<inbox host>
+UA='curl (DoubbleVision Unfurler +https://github.com/trieloff/bb)'
+THREAD='/inbox/@me/teams/-/<the rest of the thread key>'
+# Let through: 200, and the reduced card's og:title, og:description and og:image.
+curl -si -A "$UA" "$HOST$THREAD"
+# The same without the rule, the path given directly; without the user agent 404.
+curl -si -A "$UA" "$HOST/preview$THREAD"
+curl -sI "$HOST/preview$THREAD"
+# Still the sign-in: 302 to <team>.cloudflareaccess.com for the API, also as this unfurler, and for
+# a browser.
+curl -sI -A "$UA" "$HOST/api/me"
+curl -sI "$HOST$THREAD"
+curl -sI -A 'Mozilla/5.0' "$HOST/inbox/@me"
+# No way around it: the sign-in or 404, never 200.
+curl -si --path-as-is -A "$UA" "$HOST/inbox/../api/me"
+```
 
 Access returns to the requested path after a Slack or Microsoft login, but without its query
 string; pages that need parameters across a sign-in carry them in the path (see the OAuth

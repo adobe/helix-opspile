@@ -88,6 +88,7 @@ jobs:
       MS_TENANT_ID: ${{ secrets.MS_TENANT_ID }}
       PUBLIC_ORIGIN: ${{ secrets.PUBLIC_ORIGIN }}
       LEASE_RATE_NAMESPACE: ${{ vars.LEASE_RATE_NAMESPACE }}
+      PREVIEW_RATE_NAMESPACE: ${{ vars.PREVIEW_RATE_NAMESPACE }}
       WORKER_DOMAINS: ${{ secrets.WORKER_DOMAINS }}
       RETIRED_ORIGINS: ${{ secrets.RETIRED_ORIGINS }}
       STAFF_DOMAINS: ${{ secrets.STAFF_DOMAINS }}

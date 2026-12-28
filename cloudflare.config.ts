@@ -235,6 +235,12 @@ function resources(mode: string | undefined) {
         namespace: process.env.LEASE_RATE_NAMESPACE, simple: { limit: 12, period: 60 },
       }),
     } : {}),
+    // The unfurlers' public previews (src/card.js), per address; opt-in in the same way.
+    ...(process.env.PREVIEW_RATE_NAMESPACE ? {
+      PREVIEW_LIMIT: bindings.rateLimit({
+        namespace: process.env.PREVIEW_RATE_NAMESPACE, simple: { limit: 60, period: 60 },
+      }),
+    } : {}),
     RAW: bindings.r2({ name: `helix-opspile-raw${suffix}` }),
     CHANNELS: bindings.r2({ name: `helix-opspile-channels${suffix}` }),
     // Copies of the files attached to messages, for agents' computers (src/threadfiles.js).
