@@ -611,9 +611,10 @@ function previewText(f, level) {
 /**
  * The page a link preview service is given for an address of the inbox: its Open Graph tags, of
  * the card facts `f` at `level` (`brief` for Teams, `reduced` for the unfurlers known by their user
- * agent; no facts: the inbox's name only) with the card's `image`.
+ * agent; no facts: the inbox's name only) with the card's `image`. `address` is the page's own, for
+ * a page served at another one (`og:url`).
  */
-export function previewPage(f, { image = null, level = 'brief' } = {}) {
+export function previewPage(f, { image = null, level = 'brief', address = null } = {}) {
   const { title, description } = previewText(f, level);
   const meta = (property, content) => h('meta', { property, content });
   const tree = h('html', { lang: 'en' }, [
@@ -623,6 +624,7 @@ export function previewPage(f, { image = null, level = 'brief' } = {}) {
       h('title', title),
       meta('og:site_name', 'opspile'),
       meta('og:type', 'website'),
+      ...(address ? [meta('og:url', address)] : []),
       meta('og:title', title),
       meta('og:description', description),
       ...(image ? [
@@ -669,9 +671,10 @@ export async function teamsPreview(request, env, url, { access = accessClaims } 
 
 /**
  * Where a page of the inbox is asked for by such an unfurler: `/preview/inbox/…`, outside the
- * Access application. A URL Rewrite rule of the zone, which runs before Access, sends their
- * requests of `/inbox/…` here (README, "Unfurlers' link previews"), as Access itself cannot look
- * at a user agent; asked for directly it answers the same.
+ * Access application. A redirect rule of the zone, which runs before Access, sends their requests
+ * of `/inbox/…` here (README, "Unfurlers' link previews"), as Access itself cannot look at a user
+ * agent. A URL Rewrite rule would not do: Access decides on the address from before the rewrite.
+ * Asked for directly it answers the same.
  */
 export const PREVIEW_PATH = '/preview/';
 
@@ -700,6 +703,10 @@ async function overLimit(request, env) {
  * reduced card, whoever asks, signed in or not and from Teams' addresses too. Any other page, a
  * thread that is not there and one without a card answer alike, the inbox's name.
  *
+ * Its `og:url` is the inbox's address of what was asked for, as a client may link its card to the
+ * page's address, and `/preview/…` is a 404 in a browser. It is the request's own words, with
+ * nothing looked up, so it does not tell a thread that is there from one that is not.
+ *
  * The user agent is no protection, anyone can send it: without it the answer is 404, so that
  * crawlers and people who try the path are less noise. What keeps a thread's facts from who should
  * not have them is that the reduced card has none.
@@ -720,8 +727,10 @@ export async function unfurlerPreview(request, env, url) {
   const f = thread ? await reducedFacts(env, thread) : null;
   // The token names the thread as the address did: whoever has it learns no other's.
   const image = f ? await cardUrl(env, thread, 'reduced') : null;
+  const origin = String(env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
+  const address = origin ? `${origin}${path}${url.search}` : null;
   console.log(JSON.stringify({ route: 'preview', via: 'unfurler', thread: Boolean(f) }));
-  return new Response(request.method === 'HEAD' ? null : previewPage(f, { image, level: 'reduced' }), { headers: PAGE_HEADERS });
+  return new Response(request.method === 'HEAD' ? null : previewPage(f, { image, level: 'reduced', address }), { headers: PAGE_HEADERS });
 }
 
 // ---- the picture ------------------------------------------------------------------------------
