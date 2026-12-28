@@ -1091,7 +1091,8 @@ const botKind = {
     });
     return {
       title: name,
-      question: `Whose bot is ${name}, ${PLATFORM[b.source] || b.source}'s ${code(b.id)}: Adobe's or external?`,
+      question: b.own ? `${name} is opspile's own account on ${platform}.`
+        : `Whose bot is ${name}, ${platform}'s ${code(b.id)}: Adobe's or external?`,
       open,
       status: (open && 'waiting') || (b.own && 'own')
         || ({ true: 'adobe', false: 'external' })[b.ours] || 'mentioned',
