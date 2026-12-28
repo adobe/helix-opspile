@@ -29,7 +29,10 @@ const WHERE = { tenant: 'tenant-1', team: 'team-1', channel: '19:c@thread.tacv2'
 const SHOT = 'https://contoso.sharepoint.com/sites/x/Shared Documents/Main/Screenshot 10.02.11\u202fAM.png';
 const LOG = 'https://contoso.sharepoint.com/sites/x/Shared Documents/Main/build.log';
 const HOSTED = 'https://graph.microsoft.com/v1.0/teams/team-1/channels/19:c@thread.tacv2/messages/1/hostedContents/aWQ9/$value';
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+// A header and an end, with no picture in it.
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 3, 8, 2, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
 
 const message = (extra = {}) => ({
   id: '2',

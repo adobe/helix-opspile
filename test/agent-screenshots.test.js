@@ -33,7 +33,8 @@ const TARGET = {
 };
 // The first bytes of each kind, and enough after them.
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-  0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 3, 8, 2, 0, 0, 0]);
+  0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 3, 8, 2, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>');
 
@@ -76,13 +77,14 @@ function fakeComputer(files) {
   return { fs, computerFile: (path, options) => readComputerFile(fs, path, options) };
 }
 
-function tools(e, computer, on = ['computer', 'post_message']) {
+function tools(e, computer, on = ['computer', 'post_message'], model = undefined) {
   const ctx = {
     env: e,
     hasThread: true,
     target: async () => TARGET,
     verdicts: async () => new Map(),
     inSidebar: async () => false,
+    model: () => model,
     ...(computer ? { computerFile: computer.computerFile } : {}),
   };
   const all = [...opspileExtension(ctx).tools, ...(agentToolsExtension(ctx, on).tools || [])];
@@ -167,6 +169,16 @@ describe('the agent\'s screenshots', () => {
     assert.deepEqual(seen.output[1], { type: 'image', data: Buffer.from(PNG).toString('base64'), mimeType: 'image/png' });
     assert.match((await run('view_image', { path: 'page.svg' })).text, /is not a PNG, JPEG, GIF or WebP picture/);
     assert.match((await tools(env(), null)('view_image', { path: 'shot.png' })).text, /you have no computer/);
+  });
+
+  it('are refused by what the model of the thread takes, and when cut short', async () => {
+    const tall = PNG.slice();
+    new DataView(tall.buffer).setUint32(20, 9000);
+    const files = { '/workspace/tall.png': tall, '/workspace/cut.png': PNG.subarray(0, 40) };
+    const look = (model, path) => tools(env(), fakeComputer(files), undefined, model)('view_image', { path });
+    assert.match((await look('us.anthropic.claude-opus-5-5', 'tall.png')).text, /2×9000 pixels, too large for you to see \(you take up to 8000 pixels a side\)/);
+    assert.equal((await look('us.openai.gpt-6.3-astra', 'tall.png')).output[1].type, 'image');
+    assert.match((await look('us.openai.gpt-6.3-astra', 'cut.png')).text, /damaged or incomplete/);
   });
 
   it('go with the draft, which the inbox shows and sends with them', async () => {

@@ -13,23 +13,36 @@
 /* eslint-disable no-bitwise -- image headers: sizes in bytes and bits */
 
 /**
- * Images the model can take. The Anthropic Messages API refuses a whole request when one of its
- * images is wider or taller than 8000 pixels (2000 when the request has more than 20 images), so
- * an image past that, once in the agent's history, would fail every later turn of its thread.
- * `imageSize` reads the size from the file's header without decoding it; `fitImages` leaves out
- * of a request the images the model would refuse.
+ * Images the model can take. An API refuses a whole request for one image it does not take, so
+ * such an image, once in the agent's history, would fail every later turn of its thread.
+ * `imageProblem` says why an API would refuse one, from the file's header and structure, without
+ * decoding it; `fitImages` leaves those out of a request.
  *
- * https://docs.anthropic.com/en/docs/build-with-claude/vision#evaluate-image-size
+ * - Claude, the Anthropic Messages API: 8000 pixels a side, 2000 in a request with more than 20.
+ *   https://docs.anthropic.com/en/docs/build-with-claude/vision#evaluate-image-size
+ * - GPT, the Responses API on Bedrock, which does not say; tried on 2026-12-28 with GPT-6.3 Astra:
+ *   it scales a large image down (to about 12,000 tokens), but refuses one of more than some 178
+ *   megapixels, and a request too large in all (53 MB went through, 64 did not). 600 images did.
+ *
+ * Both refuse a file cut short, though not every kind (`cut`).
  */
 
-export const MAX_IMAGE_SIDE = 8000;
-export const MANY_IMAGES = 20;
-export const MANY_IMAGES_SIDE = 2000;
+export const CLAUDE_IMAGES = {
+  side: 8000, many: 20, manySide: 2000, cut: ['png', 'webp'],
+};
+export const GPT_IMAGES = {
+  pixels: 178_000_000, total: 32_000_000, cut: ['png', 'jpeg'],
+};
+
+/** What the API of the Bedrock model `id` takes. */
+export const imageLimits = (id) => (/(?:^|\.)openai\./.test(String(id || ''))
+  ? GPT_IMAGES : CLAUDE_IMAGES);
 
 const u16be = (b, i) => (b[i] << 8) | b[i + 1];
 const u16le = (b, i) => b[i] | (b[i + 1] << 8);
 const u24le = (b, i) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
 const u32be = (b, i) => ((b[i] << 24) >>> 0) + ((b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]);
+const u32le = (b, i) => u24le(b, i) + b[i + 3] * 2 ** 24;
 const ascii = (b, i, n) => String.fromCharCode(...b.subarray(i, i + n));
 
 /** The JPEG's size from its first frame header (SOF), or null. */
@@ -124,42 +137,132 @@ export function base64ImageSize(data) {
   }
 }
 
-/** Whether the model refuses an image this size, with `max` pixels a side. */
-export const tooLargeImage = (size, max = MAX_IMAGE_SIDE) => Boolean(size)
-  && (size.width > max || size.height > max);
+/** Random access to an image's bytes, given as they are or as base64: `{ length, at(i, n) }`. */
+function reader(data) {
+  if (typeof data !== 'string') {
+    return { length: data.length, at: (i, n) => data.subarray(i, i + n) };
+  }
+  const s = data.replace(/=+$/, '');
+  return {
+    length: Math.floor((s.length * 3) / 4),
+    at: (i, n) => {
+      const from = Math.floor(i / 3);
+      const part = atob(s.slice(from * 4, Math.ceil((i + n) / 3) * 4));
+      return Uint8Array.from(part, (c) => c.charCodeAt(0)).subarray(i - from * 3, i - from * 3 + n);
+    },
+  };
+}
 
-const note = (size, max) => ({
-  type: 'text',
-  text: `[image left out: ${size.width}×${size.height} pixels, larger than the ${max} pixels a side the model takes]`,
-});
+/** Whether a PNG ends before its IEND chunk. */
+function cutPng({ length, at }) {
+  let i = 8;
+  while (i + 12 <= length) {
+    const b = at(i, 8);
+    if (ascii(b, 4, 4) === 'IEND') {
+      return false;
+    }
+    i += 12 + u32be(b, 0);
+  }
+  return true;
+}
 
-/**
- * `messages` with every image the model would refuse replaced by a note saying so; the same
- * array when there is none.
- */
-export function fitImages(messages) {
-  const images = [];
-  for (const m of messages || []) {
-    for (const c of (Array.isArray(m.content) ? m.content : [])) {
-      if (c && c.type === 'image') {
-        images.push(c);
+const WINDOW = 48 * 1024;
+
+/** Whether a JPEG has no end marker (EOI) after the start of its picture data (SOS). */
+function cutJpeg({ length, at }) {
+  let i = 2;
+  let b = at(i, 4);
+  while (b.length === 4 && b[0] === 0xff && b[1] !== 0xda) {
+    i += b[1] === 0xff ? 1 : 2 + u16be(b, 2);
+    b = at(i, 4);
+  }
+  if (b.length === 4 && b[0] !== 0xff) {
+    return false;
+  }
+  // From the end, where it is, but for what a camera adds after it.
+  for (let end = length; end > i; end -= WINDOW) {
+    const from = Math.max(i, end - WINDOW);
+    const w = at(from, end - from + 1);
+    for (let k = w.length - 2; k >= 0; k -= 1) {
+      if (w[k] === 0xff && w[k + 1] === 0xd9) {
+        return false;
       }
     }
   }
-  if (!images.length) {
-    return messages;
+  return true;
+}
+
+/** Whether a WebP is shorter than it says (but for a last padding byte). */
+const cutWebp = ({ length, at }) => u32le(at(4, 4), 0) + 7 > length;
+
+const CUT = { png: cutPng, jpeg: cutJpeg, webp: cutWebp };
+
+function kindOf({ at }) {
+  const b = at(0, 4);
+  return { 0x89: 'png', 0xff: 'jpeg', 0x52: 'webp' }[b[0]] || 'gif';
+}
+
+/**
+ * Why an API with these `limits` would refuse the image `data` (bytes or base64), or null:
+ * `{ size, max }`, too large, with what it takes; or `{ damaged: true }`, not a picture it can
+ * read, or cut short. `many`: whether the request has more than `limits.many` images.
+ */
+export function imageProblem(data, limits, { many = false } = {}) {
+  const size = typeof data === 'string' ? base64ImageSize(data) : imageSize(data);
+  if (!size) {
+    return { damaged: true };
   }
-  const max = images.length > MANY_IMAGES ? MANY_IMAGES_SIDE : MAX_IMAGE_SIDE;
+  const side = many ? limits.manySide : limits.side;
+  if (side && (size.width > side || size.height > side)) {
+    return { size, max: `${side} pixels a side` };
+  }
+  if (limits.pixels && size.width * size.height > limits.pixels) {
+    return { size, max: `${limits.pixels / 1e6} megapixels` };
+  }
+  const file = reader(data);
+  const kind = kindOf(file);
+  return limits.cut.includes(kind) && CUT[kind](file) ? { damaged: true } : null;
+}
+
+const leftOut = (why) => ({ type: 'text', text: `[image left out: ${why}]` });
+
+const isImage = (c) => c?.type === 'image';
+const contentOf = (m) => (Array.isArray(m.content) ? m.content : []);
+
+/** Whether a request's messages have images. */
+export const hasImages = (messages) => (messages || []).some((m) => contentOf(m).some(isImage));
+
+/** `messages` with each image replaced by what `swap(image)` gives, where it gives something. */
+const swapImages = (messages, swap) => messages.map((m) => (
+  contentOf(m).some((c) => isImage(c) && swap(c))
+    ? { ...m, content: m.content.map((c) => (isImage(c) && swap(c)) || c) } : m));
+
+/** `messages` without any image, for a request that was refused for them. */
+export const withoutImages = (messages) => {
+  const note = leftOut('the model\'s API refused this conversation\'s images');
+  return swapImages(messages, () => note);
+};
+
+/**
+ * `messages` with every image an API with these `limits` would refuse replaced by a note saying
+ * so; the same array when there is none. Where all together are more than `limits.total`
+ * (characters of base64), the oldest go.
+ */
+export function fitImages(messages, limits = CLAUDE_IMAGES) {
+  const images = (messages || []).flatMap((m) => contentOf(m).filter(isImage));
+  const many = images.length > limits.many;
   const refused = new Map();
-  for (const c of images) {
-    const size = base64ImageSize(c.data);
-    if (tooLargeImage(size, max)) {
-      refused.set(c, note(size, max));
+  let total = 0;
+  for (const c of images.reverse()) {
+    const no = imageProblem(String(c.data || ''), limits, { many });
+    total += no ? 0 : c.data.length;
+    if (no?.size) {
+      refused.set(c, leftOut(`${no.size.width}×${no.size.height} pixels, larger than the ${no.max} the model takes`));
+    } else if (no) {
+      refused.set(c, leftOut('the file is damaged or incomplete'));
+    } else if (limits.total && total > limits.total) {
+      refused.set(c, leftOut('with the newer ones it is more than a request takes; look at it again if you need it'));
     }
   }
-  if (!refused.size) {
-    return messages;
-  }
-  return messages.map((m) => (Array.isArray(m.content) && m.content.some((c) => refused.has(c))
-    ? { ...m, content: m.content.map((c) => refused.get(c) || c) } : m));
+  return refused.size ? swapImages(messages, (c) => refused.get(c)) : messages;
 }

@@ -121,8 +121,9 @@ function checkLineup(env, body, current) {
   if (new Set(wanted.map((m) => armOfModel(m.model))).size < wanted.length) {
     return { error: 'Choose each model once.' };
   }
+  // src/topicmap.js askNamer asks the base over the Messages API, which GPT does not speak.
   if (!wanted.some((m) => m.model === base) || !base.includes('.anthropic.')) {
-    return { error: 'The base is one of the models, and a Claude: a GPT reads no images.' };
+    return { error: 'The base is one of the models, and a Claude: the topics’ namer cannot ask a GPT.' };
   }
   const listed = new Set([env.AGENT_MODEL, ...candidateModels(env.AGENT_MODEL)]);
   const models = wanted.map(({ model, prices }) => {
