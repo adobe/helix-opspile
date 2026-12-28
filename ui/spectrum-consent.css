@@ -1,6 +1,7 @@
 /*
- * The page that connects an agent (src/oauth.js, `consentPage`, at /api/oauth/consent/…), in
- * Spectrum 2's look: after ui/spectrum.css. Only Spectrum 2 tokens (see ui/spectrum.css).
+ * The pages that connect an agent (src/oauth.js: `consentMain`, at /api/oauth/consent/…, and
+ * `DEVICE_STEPS`, at /api/oauth/device, for a machine without a browser), in Spectrum 2's look:
+ * after ui/spectrum.css. Only Spectrum 2 tokens (see ui/spectrum.css).
  *
  * What each part is in Spectrum 2 (https://s2.spectrum.adobe.com):
  * - the page: the app frame's layer, with the question a content area in its middle, as wide
@@ -8,6 +9,9 @@
  * - its title: a Heading, size M;
  * - the address the key is sent to: an InLineAlert of the notice variant, subtle (what to check
  *   before approving), in the code typeface, large and bold, broken anywhere to fit;
+ * - what a device's code would let in: the same InLineAlert, in the page's own typeface;
+ * - the code: a TextField, size L, its label above and its help text (or error) below, and then
+ *   a row of the LabeledValues that tell a stranger's sign-in from one's own;
  * - the note under it: help text, subdued;
  * - the actions: a ButtonGroup, Approve the accent Button and Deny, which declines, the
  *   secondary (outline) one (ui/spectrum.css, `.primary` and `.danger`).
@@ -54,6 +58,51 @@
   border-radius: var(--spectrum-corner-radius-medium-default);
   word-break: break-all;
 }
+
+/* What approving a stranger's code does: as the address, but to read. */
+.spectrum.consent .notice {
+  margin: var(--spectrum-spacing-300) 0;
+  padding: var(--spectrum-spacing-200) var(--spectrum-spacing-300);
+  color: var(--spectrum-neutral-content-color-default);
+  background: var(--spectrum-notice-subtle-background-color-default);
+  border: var(--spectrum-border-width-200) solid var(--spectrum-notice-visual-color);
+  border-radius: var(--spectrum-corner-radius-medium-default);
+}
+.spectrum.consent .notice p { margin: 0; }
+.spectrum.consent .notice p + p { margin-top: var(--spectrum-spacing-75); }
+
+/* The code a machine shows: typed here, and shown again to compare. */
+.spectrum.consent label {
+  display: block;
+  margin-bottom: var(--spectrum-spacing-75);
+  color: var(--spectrum-neutral-subdued-content-color-default);
+  font-size: var(--spectrum-font-size-75);
+}
+.spectrum.consent .code { font-family: var(--s2-code); font-weight: var(--spectrum-bold-font-weight); }
+.spectrum.consent input.code {
+  width: 100%;
+  height: var(--spectrum-component-height-200);
+  padding: 0 var(--spectrum-spacing-200);
+  font-size: var(--spectrum-font-size-300);
+  text-transform: uppercase;
+}
+.spectrum.consent input[aria-invalid] { border-color: var(--spectrum-negative-border-color-default); }
+.spectrum.consent .help {
+  margin: var(--spectrum-spacing-75) 0 0;
+  color: var(--mute);
+  font-size: var(--spectrum-font-size-75);
+}
+.spectrum.consent input[aria-invalid] + .help { color: var(--spectrum-negative-content-color-default); }
+
+/* When, from where and what it calls itself. */
+.spectrum.consent dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--spectrum-spacing-75) var(--spectrum-spacing-300);
+  margin: 0 0 var(--spectrum-spacing-300);
+}
+.spectrum.consent dt { color: var(--spectrum-neutral-subdued-content-color-default); }
+.spectrum.consent dd { margin: 0; overflow-wrap: anywhere; }
 .spectrum.consent .mute {
   margin: 0;
   color: var(--mute);

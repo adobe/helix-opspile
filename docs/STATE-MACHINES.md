@@ -1675,6 +1675,18 @@ again. An app that left gives the channel back to the younger org from the next 
 **Opspile OAuth codes and tokens.** issued → used or expired (`src/oauth.js`). Single use is
 `DELETE … RETURNING`, so two redemptions cannot both win. The cron removes what ran out.
 
+**Device sign-in of an MCP client.** started → approved or denied → redeemed, or ran out after ten
+minutes (a row of `oauth_devices`; `startDevice`, `decideDevice` and `redeemDevice` in
+`src/oauth.js`). `approved` is NULL until somebody decides, and `person` is who did, and whom the
+tokens are for. One conditional statement decides each step: an answer is an `UPDATE … WHERE
+approved IS NULL AND expires_at > now`, so of two people (or two tabs) the first one counts and the
+other is told that the code no longer works, unless it was their own answer; a poll takes an approved
+row with `DELETE … WHERE client AND approved = 1 AND expires_at > now RETURNING`, so of two polls one
+gets tokens. A denied row stays until it runs out, so that the machine is told. A poll of an
+undecided one writes `polled_at` alone, and only when it did not come too soon (`slow_down`). A
+request that dies after it took the row leaves nothing, as with an authorization code: the machine
+starts again. The cron removes what ran out. The model is [DeviceCode.tla](models/DeviceCode.tla).
+
 **GitHub installation.** seen → allowed → revoked. A row in `github_installations` is the allowance,
 and it is checked each time a client connects. Allowing one closes the GitHub App requests of its
 account ("GitHub App request"). An agent's open client can keep its token until that

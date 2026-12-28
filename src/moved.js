@@ -15,7 +15,7 @@ import { retiredOrigins } from './subscription.js';
 // Pages people open in a browser. On a retired origin they move to PUBLIC_ORIGIN; everything
 // machines call there (Slack events, Graph notifications, /mcp and its OAuth, the API) still
 // answers, for whatever has not learnt the new address yet.
-const PAGES = /^\/(?:$|inbox(?:\/|$)|oauth\/authorize$|api\/oauth\/consent\/|api\/auth\/(?:slack|teams)\/(?:start|callback)$)/;
+const PAGES = /^\/(?:$|inbox(?:\/|$)|oauth\/(?:authorize|device)$|api\/oauth\/(?:consent\/|device$)|api\/auth\/(?:slack|teams)\/(?:start|callback)$)/;
 
 /** A 301 to the same path on PUBLIC_ORIGIN, when the request came to a retired origin. */
 export function moved(request, env, url) {
