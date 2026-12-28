@@ -49,8 +49,9 @@
  * For scripts/perf-ui.mjs, `POST /__dev/simulate?thread=<key>` posts a message into a thread
  * (a random one without `thread`) and sends the live update, as the simulation does; with
  * `&mention=1` the message mentions Dana, who gets a notification (once the browser allows it).
- * `GET /__dev/card?case=<name>[&level=brief]` is a thread's link preview card, the page Browser
- * Run takes the picture of (src/card.js; its cases are `cardCases` of dev-ui-fixtures.mjs).
+ * `GET /__dev/card?case=<name>[&level=brief|reduced]` is a thread's link preview card, the page
+ * Browser Run takes the picture of (src/card.js; its cases are `cardCases` of
+ * dev-ui-fixtures.mjs).
  * `GET /__dev/consent?case=<name>[&scheme=light|dark]` is the page that connects an agent
  * (src/oauth.js; its cases are `consentCases` of dev-ui-fixtures.mjs), and `GET /__dev/device`,
  * the same way, the one a machine without a browser signs in through (`deviceCases`).
@@ -178,7 +179,7 @@ import {
   TRANSLATIONS, terminalStep,
 } from './dev-ui-fixtures.mjs';
 import {
-  briefOf, cardCss, cardDocument, cardImages,
+  briefOf, cardCss, cardDocument, cardImages, reducedOf,
 } from '../src/card.js';
 import { targetOf } from '../src/translate.js';
 import { OFFER_AFTER } from '../src/postoffer.js';
@@ -4951,12 +4952,15 @@ const server = createServer(async (req, res) => {
       return;
     }
     // A thread's link preview card (src/card.js), the page Browser Run takes its picture of:
-    // `?case=` one of `cardCases` (dev-ui-fixtures.mjs), `&level=brief` Teams' brief card. At
-    // 600 by 315 CSS pixels, twice over, it is the picture Slack and Teams show.
+    // `?case=` one of `cardCases` (dev-ui-fixtures.mjs), `&level=brief` Teams' brief card,
+    // `&level=reduced` the public one of the unfurlers known by their user agent. At
+    // 600 by 315 CSS pixels, twice over, it is the picture they show.
     if (url.pathname === '/__dev/card') {
       const cases = cardCases();
       const name = url.searchParams.get('case') || 'incident';
-      const level = url.searchParams.get('level') === 'brief' ? 'brief' : 'full';
+      const pick = { brief: briefOf, reduced: reducedOf };
+      const asked = url.searchParams.get('level');
+      const level = Object.hasOwn(pick, asked || '') ? asked : 'full';
       if (!cases[name]) {
         res.writeHead(404, { 'content-type': 'text/plain' }).end(`no card case ${name}: ${Object.keys(cases).join(', ')}\n`);
         return;
@@ -4965,7 +4969,7 @@ const server = createServer(async (req, res) => {
         await readFile(join(uiDir, 'spectrum-fonts.css'), 'utf8'),
         await readFile(join(uiDir, 'spectrum-card.css'), 'utf8'),
       );
-      const f = level === 'brief' ? briefOf(cases[name]) : cases[name];
+      const f = pick[level] ? pick[level](cases[name]) : cases[name];
       // Its pictures fetched as the Worker does, so the page is the one Browser Run is given.
       const images = await cardImages(f, level, { cache: null });
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });

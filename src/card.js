@@ -16,14 +16,20 @@
  * picture of its key facts, the card, which Browser Run renders from a small page of its own
  * (ui/spectrum-card.css) and `/card/<token>.png` serves without a sign-in.
  *
- * A card comes at one of two levels, each with a token of its own, signed with a key of its own
- * derived from TOKEN_KEY, so that a brief card's token never shows the full one:
+ * A card comes at one of three levels, each with a token of its own, which names the level and is
+ * signed with a key derived from TOKEN_KEY, so that no level's token ever shows another's card:
  *
  * - `full`, for Slack, where opspile knows who shared the link (someone who may see the thread)
  *   and where (a conversation nobody outside Adobe is in): its title, channel and who wrote last;
  * - `brief`, for Teams, whose preview service says neither: only what the link's address says
  *   already (the customer, the platform, the team) and what is no one's words or name (what it
- *   waits on, its kind and urgency, how many messages and people, when it last moved).
+ *   waits on, its kind and urgency, how many messages and people, when it last moved);
+ * - `reduced`, for link unfurlers known by nothing but their user agent (`unfurlerPreview`): the
+ *   customer's name and icon, the platform, how many messages and when the last one was. Anybody
+ *   can send that user agent, and a thread's address is its platform's ids, which everyone in its
+ *   channel has, customers too: this card is public. So it says nothing that opspile or Adobe
+ *   makes of a thread, which the brief one does (its team, kind, urgency, whose turn it is, whether
+ *   it is resolved), nor who wrote last. `reducedFacts` never reads any of it.
  *
  * Pure but for D1, Browser Run and the Cache API, which come in: tested in Node.
  */
@@ -44,7 +50,7 @@ import {
 } from './resolve.js';
 import { latestMember, waitingOn } from './threads.js';
 
-export const LEVELS = ['full', 'brief'];
+export const LEVELS = ['full', 'brief', 'reduced'];
 
 /** Where the cards are served: `/card/<token>.png`, outside Access. */
 export const CARD_PATH = '/card/';
@@ -336,9 +342,57 @@ export function briefOf(f) {
 }
 
 /**
- * What a card's facts say of a thread: `{ id, text }`, who it waits on where it waits on someone
- * (`waitingOn`), else that it is open (Adobe wrote last, or everyone in it is Adobe's: a turn is
- * nobody's, but the thread is not done) or resolved. Never more than the inbox says.
+ * The reduced card's facts, picked from `f`, which may be a full card's: these and no others, so
+ * that a fact added to the full card is not on this one until it is added here.
+ */
+export const reducedOf = (f) => ({
+  platform: f.platform,
+  org: f.org ? { name: f.org.name } : null,
+  icon: f.org ? f.icon : null,
+  messages: f.messages,
+  lastAt: f.lastAt,
+});
+
+/**
+ * What the reduced card of thread `key` says, or null where there is no such thread, or nothing
+ * left in it. It is of that thread alone, not of the group it was re-threaded into: which threads
+ * belong together is opspile's word too.
+ */
+export async function reducedFacts(env, key) {
+  const row = await env.DB.prepare(`SELECT t.source, t.org, o.name, o.icon,
+      (SELECT COUNT(*) FROM messages WHERE thread = t.thread AND deleted = 0
+        AND COALESCE(author_kind, '') != 'system') AS messages,
+      (SELECT MAX(at) FROM messages WHERE thread = t.thread AND deleted = 0
+        AND COALESCE(author_kind, '') != 'system') AS last_at
+    FROM threads t LEFT JOIN orgs o ON o.slug = t.org WHERE t.thread = ?`).bind(key).first();
+  if (!row || !row.messages) {
+    return null;
+  }
+  // A channel no rule files yet has an internal slug (`_unassigned`): no customer.
+  const org = row.org && !row.org.startsWith('_') ? row.org : null;
+  return reducedOf({
+    platform: row.source,
+    org: org && { name: row.name || org },
+    icon: org && await orgIconOf(env, org, row),
+    messages: row.messages,
+    lastAt: row.last_at,
+  });
+}
+
+/** What the card of thread `key` at `level` says, or null where there is none. */
+async function factsAt(env, key, level) {
+  if (level === 'reduced') {
+    return reducedFacts(env, key);
+  }
+  const full = await cardFacts(env, key);
+  return full && level !== 'full' ? briefOf(full) : full;
+}
+
+/**
+ * What a full or brief card's facts say of a thread: `{ id, text }`, who it waits on where it waits
+ * on someone (`waitingOn`), else that it is open (Adobe wrote last, or everyone in it is Adobe's: a
+ * turn is nobody's, but the thread is not done) or resolved. Never more than the inbox says. The
+ * reduced card has no state, and must not be asked for one: `Open` would be a claim too.
  */
 export function stateOf(f) {
   if (f.resolved) {
@@ -350,8 +404,15 @@ export function stateOf(f) {
   return WAITING[f.waiting] ? { id: f.waiting, text: WAITING[f.waiting] } : { id: 'open', text: 'Open' };
 }
 
-/** The brief card's headline: who it waits on, else `Open request`, `Resolved incident`. */
-export function headlineOf(f) {
+/**
+ * The headline of a card without a title. The brief one's: who it waits on, else `Open request`,
+ * `Resolved incident`. The reduced one's: `Acme Corp thread on Teams`.
+ */
+export function headlineOf(f, level = 'brief') {
+  if (level === 'reduced') {
+    const on = `on ${PLATFORM[f.platform] || f.platform}`;
+    return f.org ? `${f.org.name} thread ${on}` : `Thread ${on}`;
+  }
   const state = stateOf(f);
   const noun = NOUN[f.kind];
   return (state.id === 'open' || state.id === 'resolved') && noun ? `${state.text} ${noun}` : state.text;
@@ -372,8 +433,11 @@ export function cardTime(iso) {
   return `${month} ${d.getUTCDate()}, ${hh}:${mm} UTC`;
 }
 
-/** Who wrote last, as the card at `level` says it. */
+/** Who wrote last, as the card at `level` says it (the reduced one does not). */
 function lastSide(f, level) {
+  if (level === 'reduced') {
+    return null;
+  }
   if (f.lastStaff == null) {
     return level === 'full' ? f.lastAuthor || null : null;
   }
@@ -386,7 +450,7 @@ function lastSide(f, level) {
 
 /**
  * The line under a card's badges: how many messages and people (not where the faces show them),
- * and who last wrote when.
+ * and who last wrote when. The reduced card's: how many messages, and when the last one was.
  */
 export function factsLine(f, level, { people = true } = {}) {
   const who = lastSide(f, level);
@@ -394,19 +458,22 @@ export function factsLine(f, level, { people = true } = {}) {
   const lastly = when && `last ${who ? `from ${who}, ` : ''}${when}`;
   return [
     plural(f.messages || 0, 'message'),
-    people && plural(f.people || 0, 'participant'),
+    people && level !== 'reduced' && plural(f.people || 0, 'participant'),
     lastly,
   ].filter(Boolean).join(' · ');
 }
 
-/** Where a thread is, as the card at `level` names it: customer, platform, channel, team. */
+/**
+ * Where a thread is, as the card at `level` names it: customer, platform, channel (the full card
+ * only), team (not the reduced one).
+ */
 export function whereOf(f, level) {
   return [
     f.org && { cls: 'org', text: f.org.name },
     { cls: 'platform', text: PLATFORM[f.platform] || f.platform },
     level === 'full' && (f.group || f.channel)
       && { cls: 'channel', text: [f.group, f.channel].filter(Boolean).join(' › ') },
-    f.team && { cls: 'team', text: `@${f.team}` },
+    level !== 'reduced' && f.team && { cls: 'team', text: `@${f.team}` },
   ].filter(Boolean);
 }
 
@@ -417,14 +484,15 @@ export function whereOf(f, level) {
 export const cardCss = (fonts, card) => `${fonts}\n${spectrumTokens(card)}\n${card}`;
 
 /**
- * The card's page, for Browser Run to take a picture of: `f` (cardFacts', or briefOf's) at
- * `level`, styled with `css` (src/cardstyle.js: the fonts, the Spectrum 2 tokens and
- * ui/spectrum-card.css). Every word is text of the tree, never markup. `images` are its pictures
- * as `data:` addresses (`cardImages`): the customer's icon and the faces', where there is one;
- * without them, the page names the pictures' addresses instead, which is what it is kept by.
+ * The card's page, for Browser Run to take a picture of: `f` (cardFacts', briefOf's or reducedOf's)
+ * at `level`, styled with `css` (src/cardstyle.js: the fonts, the Spectrum 2 tokens and
+ * ui/spectrum-card.css). Every word is text of the tree, never markup. `images` are its pictures as
+ * `data:` addresses (`cardImages`): the customer's icon and the faces', where there is one; without
+ * them, the page names the pictures' addresses instead, which is what it is kept by.
  */
 export function cardDocument(f, level, css, images = null) {
-  const state = stateOf(f);
+  // The reduced card has no state, so its page has no class of one either.
+  const state = level === 'reduced' ? null : stateOf(f);
   const src = (url, got) => (images ? got : url);
   const icon = f.icon && src(f.icon, images && images.icon);
   const where = whereOf(f, level).flatMap((w, i) => [
@@ -442,20 +510,20 @@ export function cardDocument(f, level, css, images = null) {
     faces.push(h('span.face.more', `+${more}`));
   }
   const titled = level === 'full' && f.title;
-  const badges = [
+  const badges = state ? [
     titled && h('span.badge.state', state.text),
     // Its kind, unless the headline names it already (`Open request`).
-    f.kind && f.kind !== 'alert' && (titled || headlineOf(f) === stateOf(f).text)
+    f.kind && f.kind !== 'alert' && (titled || headlineOf(f) === state.text)
       && h(`span.badge.k-${f.kind}`, KIND[f.kind]),
     URGENT[f.urgency] && h(`span.badge.u-${f.urgency}`, URGENT[f.urgency]),
     ...(level === 'full' ? (f.tech || []) : []).map((t) => h('span.badge.tech', t)),
-  ].filter(Boolean);
+  ].filter(Boolean) : [];
   const tree = h('html.spectrum', { lang: 'en' }, [
     h('head', [h('meta', { charset: 'utf-8' }), h('style', css || '')]),
     h('body', [
-      h(`main.card.s-${state.id}`, [
+      h(state ? `main.card.s-${state.id}` : 'main.card', [
         h('p.where', where),
-        titled ? h('h1.title', f.title) : h('h1.title.state', headlineOf(f)),
+        titled ? h('h1.title', f.title) : h(state ? 'h1.title.state' : 'h1.title', headlineOf(f, level)),
         badges.length ? h('p.badges', badges) : null,
         h('p.foot', [
           faces.length ? h('span.faces', faces) : null,
@@ -521,19 +589,32 @@ export function inRanges(ip, ranges) {
   });
 }
 
-/**
- * The page Teams' link preview service is given for an address of the inbox: its Open Graph tags,
- * of brief card facts `f` (none: the inbox's name only) with the card's `image`.
- */
-export function previewPage(f, { image = null } = {}) {
-  const title = f ? [f.org && f.org.name, headlineOf(f)].filter(Boolean).join(': ') : 'opspile';
-  const description = f ? [
+/** The preview page's title and description, of the card facts `f` at `level` (brief, reduced). */
+function previewText(f, level) {
+  if (!f) {
+    return { title: 'opspile', description: 'The ops inbox: sign in to read it.' };
+  }
+  if (level === 'reduced') {
+    return { title: headlineOf(f, level), description: factsLine(f, level) };
+  }
+  const title = [f.org && f.org.name, headlineOf(f)].filter(Boolean).join(': ');
+  const description = [
     f.kind && f.kind !== 'alert' ? KIND[f.kind] : null,
     URGENT[f.urgency] || null,
     plural(f.messages || 0, 'message'),
     PLATFORM[f.platform] || f.platform,
     f.lastAt ? `last ${cardTime(f.lastAt)}` : null,
-  ].filter(Boolean).join(' · ') : 'The ops inbox: sign in to read it.';
+  ].filter(Boolean).join(' · ');
+  return { title, description };
+}
+
+/**
+ * The page a link preview service is given for an address of the inbox: its Open Graph tags, of
+ * the card facts `f` at `level` (`brief` for Teams, `reduced` for the unfurlers known by their user
+ * agent; no facts: the inbox's name only) with the card's `image`.
+ */
+export function previewPage(f, { image = null, level = 'brief' } = {}) {
+  const { title, description } = previewText(f, level);
   const meta = (property, content) => h('meta', { property, content });
   const tree = h('html', { lang: 'en' }, [
     h('head', [
@@ -582,6 +663,65 @@ export async function teamsPreview(request, env, url, { access = accessClaims } 
   const image = f ? await cardUrl(env, f.thread, 'brief') : null;
   console.log(JSON.stringify({ route: 'preview', via: 'teams', thread: Boolean(f) }));
   return new Response(request.method === 'HEAD' ? null : previewPage(f, { image }), { headers: PAGE_HEADERS });
+}
+
+// ---- unfurlers known by their user agent -------------------------------------------------------
+
+/**
+ * Where a page of the inbox is asked for by such an unfurler: `/preview/inbox/…`, outside the
+ * Access application. A URL Rewrite rule of the zone, which runs before Access, sends their
+ * requests of `/inbox/…` here (README, "Unfurlers' link previews"), as Access itself cannot look
+ * at a user agent; asked for directly it answers the same.
+ */
+export const PREVIEW_PATH = '/preview/';
+
+/** What the user agent of bb's and DoubbleVision's Unfurl plugin contains. */
+export const UNFURLER_AGENT = '(DoubbleVision Unfurler +https://github.com/trieloff/bb)';
+
+/**
+ * Whether the address that asks is over its limit (PREVIEW_LIMIT, optional). Without the binding,
+ * or an answer of it, nobody is: what is here is public, and the limit only keeps it cheap.
+ */
+async function overLimit(request, env) {
+  if (!env.PREVIEW_LIMIT) {
+    return false;
+  }
+  try {
+    const key = `preview:${request.headers.get('cf-connecting-ip') || ''}`;
+    return !(await env.PREVIEW_LIMIT.limit({ key })).success;
+  } catch (e) {
+    console.warn(JSON.stringify({ route: 'preview', limit: 'error', error: e.message }));
+    return false;
+  }
+}
+
+/**
+ * Every request under PREVIEW_PATH: the preview page of the inbox's address after it, a thread's
+ * reduced card, whoever asks, signed in or not and from Teams' addresses too. Any other page, a
+ * thread that is not there and one without a card answer alike, the inbox's name.
+ *
+ * The user agent is no protection, anyone can send it: without it the answer is 404, so that
+ * crawlers and people who try the path are less noise. What keeps a thread's facts from who should
+ * not have them is that the reduced card has none.
+ */
+export async function unfurlerPreview(request, env, url) {
+  const path = url.pathname.slice(PREVIEW_PATH.length - 1);
+  if (!['GET', 'HEAD'].includes(request.method) || !/^\/inbox(\/|$)/.test(path)
+    || !String(request.headers.get('user-agent') || '').includes(UNFURLER_AGENT)) {
+    return new Response('not found\n', { status: 404, headers: { 'cache-control': 'no-store' } });
+  }
+  if (await overLimit(request, env)) {
+    return new Response('too many requests\n', {
+      status: 429, headers: { 'cache-control': 'no-store', 'retry-after': '60' },
+    });
+  }
+  const read = readInbox(`${url.origin}${path}${url.search}`);
+  const thread = read && read.thread;
+  const f = thread ? await reducedFacts(env, thread) : null;
+  // The token names the thread as the address did: whoever has it learns no other's.
+  const image = f ? await cardUrl(env, thread, 'reduced') : null;
+  console.log(JSON.stringify({ route: 'preview', via: 'unfurler', thread: Boolean(f) }));
+  return new Response(request.method === 'HEAD' ? null : previewPage(f, { image, level: 'reduced' }), { headers: PAGE_HEADERS });
 }
 
 // ---- the picture ------------------------------------------------------------------------------
@@ -714,13 +854,13 @@ export async function cardResponse(request, env, url, css, options = {}) {
   }
   const notFound = () => new Response('not found\n', { status: 404, headers: { 'cache-control': 'no-store' } });
   const asked = await readCardToken(env, m[1]);
-  const full = asked && await cardFacts(env, asked.thread);
-  if (!full) {
+  const f = asked && await factsAt(env, asked.thread, asked.level);
+  if (!f) {
     return notFound();
   }
   let png;
   try {
-    png = await cardPng(env, asked.level === 'full' ? full : briefOf(full), asked.level, css, options);
+    png = await cardPng(env, f, asked.level, css, options);
   } catch (e) {
     console.warn(JSON.stringify({ route: 'card', error: e.message }));
     return new Response('the card could not be drawn\n', {
@@ -730,7 +870,8 @@ export async function cardResponse(request, env, url, css, options = {}) {
   return new Response(request.method === 'HEAD' ? null : png, {
     headers: {
       'content-type': 'image/png',
-      // Slack's and Teams' image proxies keep it; what it says changes as the thread does.
+      // Slack's, Teams' and the unfurlers' image proxies keep it; what it says changes as the
+      // thread does.
       'cache-control': 'public, max-age=300',
       'x-content-type-options': 'nosniff',
       'x-robots-tag': 'noindex',

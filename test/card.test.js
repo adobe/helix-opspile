@@ -14,7 +14,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   briefOf, cardDocument, cardFacts, cardImages, cardPng, cardResponse, cardToken, initialsOf,
-  inRanges, previewPage, readCardToken, teamsPreview, TEAMS_PREVIEW_RANGES, unfurlBlocks,
+  inRanges, LEVELS, previewPage, readCardToken, reducedFacts, reducedOf, teamsPreview,
+  TEAMS_PREVIEW_RANGES, unfurlBlocks, unfurlerPreview,
 } from '../src/card.js';
 import {
   audienceOf, MAX_LOOKUPS, MAX_MEMBERS, unfurlOnEvent,
@@ -336,6 +337,189 @@ describe('Teams link previews', () => {
     const other = await teamsPreview(request(teams), env, new URL(`${ORIGIN}/inbox/admin`), { access: noAccess });
     assert.match(await other.text(), /<meta property="og:title" content="opspile">/);
     assert.doesNotMatch(previewPage(null), /og:image/);
+  });
+});
+
+describe('previews of unfurlers known by their user agent', () => {
+  const UA = 'Mozilla/5.0 (DoubbleVision Unfurler +https://github.com/trieloff/bb)';
+  const ask = (env, path, { ua = UA, method = 'GET', ip = '192.0.2.1' } = {}) => {
+    const url = `${ORIGIN}/preview${path}`;
+    const headers = { 'cf-connecting-ip': ip, ...(ua ? { 'user-agent': ua } : {}) };
+    return unfurlerPreview(new Request(url, { method, headers }), env, new URL(url));
+  };
+  const PATH = URL_OF.slice(ORIGIN.length);
+  const tokenIn = (html) => /property="og:image" content="[^"]+\/card\/([^"]+)\.png"/.exec(html)[1];
+  const answer = async (res) => ({
+    status: res.status, headers: [...res.headers], body: await res.text(),
+  });
+  // What opspile makes of the thread, and anyone's words or names; the styles are left out.
+  const FORBIDDEN = new RegExp(['@?\\bedge\\b', 'secur', 'incident', 'alert', 'critical', 'urgen', 'waiting',
+    'resolved', 'open', 'pending', 'adobe', 'the customer', '\\bbot\\b', 'participant', 'people',
+    'properties', 'Pat', 'Dana', 'acme-support', 'General', 'Universal Editor', 'class="[^"]*\\bs-',
+    'badge', 'face', 'state', 'team"'].join('|'), 'i');
+  const secret = (over = '') => {
+    const db = world();
+    db.sqlite.prepare(`UPDATE labels SET kind = 'security', urgency = 3, tech = '{"Universal Editor":0.99}' ${over}`).run();
+    return db;
+  };
+
+  it('say the customer, the platform, how many messages and when, and nothing else', async () => {
+    const dbs = {
+      waiting: secret(),
+      resolved: secret(', resolved_p = 0.99, next_actor = \'nobody\''),
+      alert: secret(),
+    };
+    dbs.alert.sqlite.prepare("UPDATE threads SET kind = 'alert'").run();
+    const states = { waiting: /Waiting on Adobe/, resolved: /Resolved/, alert: /Alert/ };
+    const docs = new Set();
+    for (const [name, db] of Object.entries(dbs)) {
+      const env = envOf(db);
+      /* eslint-disable no-await-in-loop */
+      // The brief card does say it: the thread has what the reduced card must not.
+      const full = await cardFacts(env, KEY);
+      assert.match(cardDocument(briefOf(full), 'brief', ''), states[name]);
+      const page = await (await ask(env, PATH)).text();
+      assert.match(page, /<meta property="og:title" content="Acme Corp thread on Teams">/);
+      assert.match(page, /<meta property="og:description" content="3 messages · last Dec 10, 14:25 UTC">/);
+      const token = tokenIn(page);
+      assert.doesNotMatch(page.replace(token, ''), FORBIDDEN, name);
+      assert.deepEqual(await readCardToken(env, token), { thread: KEY, level: 'reduced' });
+      const f = await reducedFacts(env, KEY);
+      assert.deepEqual(f, {
+        platform: 'teams', org: { name: 'Acme Corp' }, icon: 'acme.example', messages: 3, lastAt: '2026-12-10T14:25:00.000Z',
+      });
+      // The page of the picture too, even if it were given the full card's facts.
+      for (const facts of [f, reducedOf(full), full]) {
+        const doc = cardDocument(facts, 'reduced', '');
+        assert.match(doc, /<h1 class="title">Acme Corp thread on Teams<\/h1>/);
+        assert.doesNotMatch(doc, FORBIDDEN, name);
+        docs.add(doc);
+      }
+      assert.doesNotMatch(previewPage(full, { level: 'reduced' }), FORBIDDEN, name);
+      /* eslint-enable no-await-in-loop */
+    }
+    // Whatever its state, the same card.
+    assert.equal(docs.size, 1);
+  });
+
+  it('name no customer where no rule files the channel under one', async () => {
+    const db = world();
+    db.sqlite.prepare("UPDATE threads SET org = '_unassigned'").run();
+    const page = await (await ask(envOf(db), PATH)).text();
+    assert.match(page, /og:title" content="Thread on Teams"/);
+    assert.doesNotMatch(page, /unassigned/);
+  });
+
+  it('are of the thread asked for, not of the group opspile put it in', async () => {
+    const db = world();
+    db.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind,
+        path, messages, updated_at, root_at, last_at, any_at, logical_thread)
+      SELECT 'teams:T1:G1:C1:200', source, tenant, channel_id, '200', org, team, kind, path, 1,
+        updated_at, '2026-12-10T14:28:00.000Z', last_at, any_at, thread FROM threads`).run();
+    db.sqlite.prepare(`INSERT INTO messages (source, tenant, channel_id, id, thread, at, author_key,
+        author, staff, counted) VALUES ('teams', 'T1', 'G1:C1', '200', 'teams:T1:G1:C1:200',
+        '2026-12-10T14:28:00.000Z', 'teams:T1:a', ?, 0, 1)`).run(AUTHOR);
+    const env = envOf(db);
+    assert.equal((await cardFacts(env, KEY)).messages, 4);
+    assert.equal((await reducedFacts(env, KEY)).messages, 3);
+    const page = await (await ask(env, PATH.replace('C1:100', 'C1:200'))).text();
+    assert.match(page, /content="1 message · last Dec 10, 14:28 UTC"/);
+    assert.equal((await readCardToken(env, tokenIn(page))).thread, 'teams:T1:G1:C1:200');
+  });
+
+  it('answer alike for what is not there, what has no card and any other page', async () => {
+    const db = world();
+    db.sqlite.prepare(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind,
+        path, messages, updated_at) SELECT 'teams:T1:G1:C1:300', source, tenant, channel_id, '300', org,
+        team, kind, path, 0, updated_at FROM threads`).run();
+    const env = envOf(db);
+    const missing = await answer(await ask(env, PATH.replace('C1:100', 'C1:999')));
+    assert.equal(missing.status, 200);
+    assert.match(missing.body, /<meta property="og:title" content="opspile">/);
+    assert.doesNotMatch(missing.body, /og:image/);
+    for (const path of [
+      PATH.replace('C1:100', 'C1:300'), '/inbox/@admin/request/-/channel:slack:E1:C1', '/inbox',
+      '/inbox/@edge', '/inbox/@edge/teams/acme', '/inbox/admin/teams/edge', '/inbox/topics', '/inbox/no/such/page',
+    ]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.deepEqual(await answer(await ask(env, path)), missing, path);
+    }
+    // A thread's page has the same status and headers, and reads the address of before too.
+    const there = await answer(await ask(env, `/inbox?team=edge&t=${KEY}`));
+    assert.deepEqual([there.status, there.headers], [missing.status, missing.headers]);
+    assert.match(there.body, /Acme Corp thread on Teams/);
+  });
+
+  it('are 404 without the user agent, for a write, and for anything but the inbox', async () => {
+    const env = envOf(world());
+    const refused = await answer(await ask(env, PATH, { ua: null }));
+    assert.equal(refused.status, 404);
+    for (const [path, opts] of [
+      [PATH, { ua: 'Mozilla/5.0' }], [PATH, { ua: 'DoubbleVision Unfurler' }], [PATH, { method: 'POST' }],
+      ['/api/me', {}], ['/inboxes', {}], ['/inbox/../api/me', {}], [PATH.replace('100', '999'), { ua: null }],
+    ]) {
+      // eslint-disable-next-line no-await-in-loop
+      assert.deepEqual(await answer(await ask(env, path, opts)), refused, path);
+    }
+  });
+
+  it('answer HEAD as GET, without a body', async () => {
+    const env = envOf(world());
+    const get = await answer(await ask(env, PATH));
+    const head = await answer(await ask(env, PATH, { method: 'HEAD' }));
+    assert.deepEqual(head, { ...get, body: '' });
+  });
+
+  it('never give more, from a Teams address either, which still gets the brief card of its own', async () => {
+    const env = envOf(world());
+    const page = await (await ask(env, PATH, { ip: '52.112.95.133' })).text();
+    assert.equal((await readCardToken(env, tokenIn(page))).level, 'reduced');
+    const teams = await teamsPreview(new Request(URL_OF, { headers: { 'cf-connecting-ip': '52.112.95.133', 'user-agent': UA } }), env, new URL(URL_OF), { access: async () => null });
+    assert.match(await teams.text(), /content="Acme Corp: Waiting on Adobe"/);
+  });
+
+  it('are limited per address where the binding is there, before anything is looked up', async () => {
+    const keys = [];
+    const limit = (success) => async ({ key }) => {
+      keys.push(key);
+      return { success };
+    };
+    const db = world();
+    const ok = await ask(envOf(db, { PREVIEW_LIMIT: { limit: limit(true) } }), PATH);
+    assert.equal(ok.status, 200);
+    const over = await ask(envOf(null, { PREVIEW_LIMIT: { limit: limit(false) } }), PATH);
+    assert.equal(over.status, 429);
+    assert.equal(over.headers.get('retry-after'), '60');
+    assert.deepEqual(keys, ['preview:192.0.2.1', 'preview:192.0.2.1']);
+    // No answer of the limit is not a no.
+    const broken = { limit: () => Promise.reject(new Error('unavailable')) };
+    assert.equal((await ask(envOf(db, { PREVIEW_LIMIT: broken }), PATH)).status, 200);
+  });
+
+  it('have a token of their own level, which opens no other card', async () => {
+    const env = envOf(world());
+    const { fetch, calls } = fakeFetch();
+    const says = {};
+    for (const level of LEVELS) {
+      /* eslint-disable no-await-in-loop */
+      const token = await cardToken(env, KEY, level);
+      const path = `/card/${token}.png`;
+      const res = await cardResponse(new Request(`${ORIGIN}${path}`), env, new URL(`${ORIGIN}${path}`), '', { fetch, cache: null });
+      assert.equal(res.status, 200);
+      says[level] = JSON.parse(calls.findLast((c) => c.url.pathname.endsWith('/screenshot')).body).html;
+      // Its signature is of its level: another level's words with it are no token.
+      const [body, mac] = token.split('.');
+      const { t, i } = JSON.parse(Buffer.from(body, 'base64url'));
+      for (const l of LEVELS.filter((x) => x !== level)) {
+        const forged = Buffer.from(JSON.stringify({ t, l, i })).toString('base64url');
+        assert.equal(await readCardToken(env, `${forged}.${mac}`), null);
+      }
+      /* eslint-enable no-await-in-loop */
+    }
+    assert.match(says.full, /properties/);
+    assert.match(says.brief, /Waiting on Adobe/);
+    assert.doesNotMatch(says.brief, /properties/);
+    assert.doesNotMatch(says.reduced, FORBIDDEN);
   });
 });
 

@@ -2,6 +2,7 @@
  * A thread's link preview card (src/card.js): the picture Slack's unfurls and Teams' link
  * previews show, rendered by Browser Run at 600 by 315 CSS pixels, twice over (1200 by 630, the
  * size Open Graph images are). Light only: it is a picture, not a page.
+ * The reduced card has no state (no `s-…` class): a color would say what its words do not.
  */
 :root {
   --card-ink: var(--spectrum-gray-900);

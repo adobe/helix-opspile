@@ -235,6 +235,12 @@ function resources(mode: string | undefined) {
         namespace: process.env.LEASE_RATE_NAMESPACE, simple: { limit: 12, period: 60 },
       }),
     } : {}),
+    // The unfurlers' public previews (src/card.js), per address; opt-in in the same way.
+    ...(process.env.PREVIEW_RATE_NAMESPACE ? {
+      PREVIEW_LIMIT: bindings.rateLimit({
+        namespace: process.env.PREVIEW_RATE_NAMESPACE, simple: { limit: 60, period: 60 },
+      }),
+    } : {}),
     // The device sign-in of MCP clients (src/oauth.js), opt-in the same way: the codes one person
     // types and the sign-ins one address starts, a minute. Off without it: codes could be guessed.
     ...(process.env.DEVICE_RATE_NAMESPACE ? {
