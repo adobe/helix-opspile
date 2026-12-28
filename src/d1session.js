@@ -32,12 +32,19 @@ const BOOKMARK = /^[0-9a-f]{8}(?:-[0-9a-f]{8,64}){1,6}$/i;
 export const isBookmark = (b) => typeof b === 'string' && b.length <= 256 && BOOKMARK.test(b);
 
 /**
- * Where a request's session starts: at the primary for what may write, else from the bookmark
- * the page sent, else anywhere.
+ * Reads that start at the primary all the same: what they list is written outside the pages, so
+ * the page has no bookmark of it. The connected agents (src/connectedagents.js): one approved a
+ * second ago, on a page without a script, may not be missing where its person looks for it.
+ */
+const PRIMARY_READS = new Set(['/api/me/connected-agents']);
+
+/**
+ * Where a request's session starts: at the primary for what may write (and PRIMARY_READS), else
+ * from the bookmark the page sent, else anywhere.
  */
 export function constraintFor(request) {
   const method = String(request.method || 'GET').toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD') {
+  if ((method !== 'GET' && method !== 'HEAD') || PRIMARY_READS.has(new URL(request.url).pathname)) {
     return 'first-primary';
   }
   const said = request.headers.get(BOOKMARK_HEADER);

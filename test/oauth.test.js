@@ -91,7 +91,7 @@ describe('oauth for mcp clients', () => {
       challenge, expires_at) VALUES (?, ?, 1, 'https://agent.example/callback', 'c', ?)`);
     code.run('gone', client, at(-1000));
     code.run('good', client, at(1000));
-    assert.deepEqual(await pruneOauth(e, new Date(NOW)), { codes: 1, tokens: 1 });
+    assert.deepEqual(await pruneOauth(e, new Date(NOW)), { codes: 1, tokens: 1, connections: 0 });
     assert.deepEqual(e.DB.rows('SELECT hash FROM oauth_tokens').map((r) => r.hash), ['good']);
     assert.deepEqual(e.DB.rows('SELECT hash FROM oauth_codes').map((r) => r.hash), ['good']);
   });
@@ -356,11 +356,11 @@ describe('the device flow, for clients without a browser', () => {
   }
 
   /**
-   * A race: the statements of `db` that match `pattern` wait until `n` of them do, so each request
-   * has read what it goes by before the first of them writes.
+   * A race: the batches of `db` with a statement that matches `pattern` wait until `n` of them do,
+   * so each request has read what it goes by before the first of them writes.
    */
   function race(db, pattern, n) {
-    const { prepare } = db;
+    const { prepare, batch } = db;
     let waiting = 0;
     let go;
     const all = new Promise((resolve) => {
@@ -369,19 +369,17 @@ describe('the device flow, for clients without a browser', () => {
     Object.assign(db, {
       prepare: (sql) => {
         const s = prepare(sql);
-        return !pattern.test(sql) ? s : {
-          ...s,
-          bind: (...args) => ({
-            async first() {
-              waiting += 1;
-              if (waiting === n) {
-                go();
-              }
-              await all;
-              return s.bind(...args).first();
-            },
-          }),
-        };
+        return { ...s, sql, bind: (...args) => ({ ...s.bind(...args), sql }) };
+      },
+      batch: async (statements) => {
+        if (statements.some(({ sql }) => pattern.test(sql))) {
+          waiting += 1;
+          if (waiting === n) {
+            go();
+          }
+          await all;
+        }
+        return batch(statements);
       },
     });
   }
@@ -521,6 +519,8 @@ describe('the device flow, for clients without a browser', () => {
 
     const done = await decide(e, 1, asked, 'approve', { now });
     assert.deepEqual([done.status, /<h1>Approved<\/h1>/.test(done.html)], [200, true]);
+    // It can be undone, and the way there is a plain link: the page has no script.
+    assert.match(done.html, /It can be undone: <a href="\/inbox\/@me#connected-agents">Your connected agents<\/a>/);
     const tok = await poll(e, client, started.device_code, { now, json: true });
     assert.deepEqual([tok.status, tok.token_type, tok.expires_in, tok.scope], [200, 'Bearer', 3600, 'opspile']);
     assert.deepEqual(devices(e), []);
@@ -765,7 +765,8 @@ describe('the device flow, for clients without a browser', () => {
   it('is forgotten by the cron once it ran out', async () => {
     const { e, client, ...started } = await begun();
     await start(e, client, { now: NOW + MIN });
-    assert.deepEqual(await pruneOauth(e, new Date(NOW + 10 * MIN + 1)), { codes: 1, tokens: 0 });
+    const pruned = await pruneOauth(e, new Date(NOW + 10 * MIN + 1));
+    assert.deepEqual(pruned, { codes: 1, tokens: 0, connections: 0 });
     assert.equal(devices(e).length, 1);
     assert.equal((await poll(e, client, started.device_code, { now: NOW + 11 * MIN })).error, 'invalid_grant');
   });

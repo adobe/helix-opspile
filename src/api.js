@@ -143,6 +143,7 @@ import { drawDiagram } from './diagrams.js';
 import { isRequestKey } from './requestkeys.js';
 import { openAsked, waitingFor } from './waiting.js';
 import { NAME } from './personsql.js';
+import { connectedAgents } from './connectedagents.js';
 import { personalAdmin } from './personaladmin.js';
 import {
   addNote, readRoom, requestEntries, requestThread, resolveRequest,
@@ -1577,6 +1578,12 @@ async function route(request, env, url, {
   // What waits for them, on Inbox in every page's header (src/waiting.js).
   if (url.pathname === '/api/waiting' && request.method === 'GET') {
     return json(await waitingFor(env, me));
+  }
+  // The agents outside the inbox that act as whoever is signed in (src/connectedagents.js), also
+  // while they look as someone else: their own to see and to disconnect.
+  const connected = await connectedAgents(request, env, url, me);
+  if (connected) {
+    return connected;
   }
   // Looking as someone else is read-only: no reads, replies or connections.
   const writes = request.method !== 'GET' || /^\/api\/auth\//.test(url.pathname);

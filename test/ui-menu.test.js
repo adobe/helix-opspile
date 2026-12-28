@@ -103,6 +103,7 @@ function element(id) {
     getAttribute(k) { return attrs[k] ?? null; },
     removeAttribute(k) { delete attrs[k]; },
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+    removeEventListener(type, fn) { listeners[type] = listeners[type]?.filter((f) => f !== fn); },
     fire(type, e = {}) { return Promise.all((listeners[type] || []).map((fn) => fn(e))); },
     hidePopover() { this.popovers += 1; },
   };
@@ -110,7 +111,8 @@ function element(id) {
 
 /**
  * The menu on a page at `path` (none of the inbox's state unless `opts` gives it), started for
- * `me` as Header.init starts it. `answers` are what /api answers, by method and path.
+ * `me` as Header.init starts it. `answers` are what /api answers, by method and path. The one
+ * dialog it opens is `world.dialog`, what that shows in its `body`.
  */
 function page(me, opts = {}, { path = '/inbox/cogs', answers = {} } = {}) {
   const els = new Map();
@@ -120,7 +122,17 @@ function page(me, opts = {}, { path = '/inbox/cogs', answers = {} } = {}) {
     }
     return els.get(id);
   };
-  const world = { assigned: [], asked: [], said: [] };
+  const body = Object.assign(element('body'), { querySelector: () => ({ focus() {} }) });
+  const dialog = Object.assign(element('dialog'), {
+    open: false,
+    isConnected: true,
+    body,
+    querySelector: (sel) => (sel === '.mt-body' ? body : null),
+    showModal() { dialog.open = true; },
+  });
+  const world = {
+    assigned: [], asked: [], said: [], dialog,
+  };
   const location = {
     href: `https://inbox.example${path}`,
     origin: 'https://inbox.example',
@@ -138,7 +150,13 @@ function page(me, opts = {}, { path = '/inbox/cogs', answers = {} } = {}) {
     Address,
     location,
     fetch,
-    document: { getElementById: $, querySelector: () => null },
+    document: {
+      getElementById: $,
+      querySelector: () => null,
+      createElement: () => ({ content: { firstElementChild: dialog } }),
+      body: { append() {} },
+    },
+    Dialog: { remove() {} },
     localStorage: {
       getItem: (k) => stored.get(k) ?? null,
       setItem: (k, v) => stored.set(k, String(v)),
@@ -176,13 +194,13 @@ describe('your menu', () => {
       return what(s);
     })), [
       ['asBox', 'expertBox', 'followBox'],
-      ['notifyBox', 'tracesBox', 'translateBox'],
+      ['notifyBox', 'tracesBox', 'agentsBox', 'translateBox'],
       ['keysBox', 'logout'],
     ]);
   });
 
   it('ships the sections hidden that it shows only to whom they are for', () => {
-    for (const id of ['asBox', 'expertBox', 'followBox', 'notifyBox', 'tracesBox', 'translateBox']) {
+    for (const id of ['asBox', 'expertBox', 'followBox', 'notifyBox', 'tracesBox', 'agentsBox', 'translateBox']) {
       assert.equal(byId(tree, id).properties.hidden, true, id);
     }
     const always = kids(kids(menu)[1]).at(-1);
@@ -192,7 +210,7 @@ describe('your menu', () => {
   it('keeps every control in it', () => {
     for (const id of ['as', 'expertView', 'followList', 'followFind', 'notifyMentions', 'notifyThreads',
       'notifySound', 'bells', 'notifyAllow', 'notifyTest', 'notifyFix', 'tracesAll', 'tracesChannel',
-      'myTools', 'translateOn', 'translateList', 'keys', 'keysAll', 'tourAgain', 'logout']) {
+      'myTools', 'connectedAgents', 'translateOn', 'translateList', 'keys', 'keysAll', 'tourAgain', 'logout']) {
       assert.ok(find(menu, (n) => n.properties?.id === id), id);
     }
   });
@@ -246,7 +264,7 @@ describe('your menu', () => {
 describe('your menu on a page without the inbox', () => {
   it('shows every section, yours, as the inbox does', () => {
     const { $ } = page(DANA);
-    for (const id of ['asBox', 'expertBox', 'notifyBox', 'tracesBox', 'translateBox']) {
+    for (const id of ['asBox', 'expertBox', 'notifyBox', 'tracesBox', 'agentsBox', 'translateBox']) {
       assert.equal($(id).hidden, false, id);
     }
     assert.equal($('notifyMentions').attrs['aria-checked'], 'true');
@@ -365,11 +383,105 @@ describe('your menu in the inbox', () => {
     $('as').onchange();
     assert.deepEqual(asked, [7]);
     Menu.viewing(7);
-    for (const id of ['expertBox', 'notifyBox', 'tracesBox', 'translateBox']) {
+    for (const id of ['expertBox', 'notifyBox', 'tracesBox', 'agentsBox', 'translateBox']) {
       assert.equal($(id).hidden, true, id);
     }
     assert.equal($('asBox').hidden, false);
     Menu.viewing(null);
     assert.equal($('notifyBox').hidden, false);
+  });
+});
+
+/* eslint-disable no-await-in-loop -- one after another */
+describe('your connected agents, in your menu', () => {
+  const API = '/api/me/connected-agents';
+  const at = '2026-12-01T10:00:00.000Z';
+  const agent = (id, more) => ({
+    id, name: 'Some agent', via: 'redirect', host: 'agent.example', since: at, state: 'active', quietSince: null, ...more,
+  });
+  const settled = () => new Promise((r) => {
+    setTimeout(r, 0);
+  });
+  const text = (html) => {
+    const say = (n) => (n.type === 'text' ? n.value : (n.children || []).map(say).join(''));
+    return say(fromHtml(html, { fragment: true })).replace(/\s+/g, ' ').trim();
+  };
+  const click = (el, dataset) => el.fire('click', { target: { closest: () => ({ dataset }) } });
+  async function opened(agents, answers = {}, me = DANA) {
+    const p = page(me, {}, { answers: { [`GET ${API}`]: { agents }, ...answers } });
+    p.$('connectedAgents').onclick();
+    await settled();
+    return { ...p, dialog: p.world.dialog, shown: () => text(p.world.dialog.body.innerHTML) };
+  }
+
+  it('open from the menu and by their address, not while viewing as someone', async () => {
+    const asks = (p) => p.world.asked.filter(([, url]) => url === API).length;
+    assert.equal(asks(page(DANA)), 0);
+    assert.equal(asks(await opened([])), 1);
+    const linked = { path: '/inbox/@me#connected-agents', answers: { [`GET ${API}`]: { agents: [] } } };
+    const p = page(DANA, {}, linked);
+    assert.deepEqual([asks(p), p.world.dialog.open], [1, true]);
+    const viewing = page({ ...DANA, readonly: true }, {}, linked);
+    viewing.$('connectedAgents').onclick();
+    assert.deepEqual([asks(viewing), viewing.world.dialog.open, viewing.$('agentsBox').hidden], [0, false, true]);
+  });
+
+  it('say that there are none, and that they did not load, which is not the same', async () => {
+    assert.match((await opened([])).shown(), /No agent is connected\.$/);
+    const failed = await opened([], { [`GET ${API}`]: { status: 503, body: { error: 'The inbox is busy.' } } });
+    assert.equal(failed.shown(), 'The inbox is busy.');
+  });
+
+  it('show a name as what the agent calls itself, apart from what the inbox knows', async () => {
+    const { dialog, shown } = await opened([
+      agent('a', { name: '</q><b>Enterprise Support</b>' }),
+      agent('b', { host: '127.0.0.1:5555', state: 'quiet', quietSince: at }),
+      agent('c', {
+        via: 'device', host: undefined, place: 'Basel, Switzerland', state: 'waiting',
+      }),
+      agent('d', { via: 'device', host: undefined, place: null }),
+      agent('e', { via: null, host: undefined, hosts: ['agent.example', 'localhost'] }),
+      agent('f', { via: null, host: undefined, hosts: [] }),
+    ]);
+    assert.match(dialog.body.innerHTML, /Calls itself <q><bdi>&lt;\/q&gt;&lt;b&gt;Enterprise Support&lt;\/b&gt;<\/bdi><\/q>/);
+    assert.equal(dialog.body.innerHTML.match(/data-ca="end"/g).length, 6);
+    for (const said of [
+      /nobody checked it/,
+      /active in the last hour Its key went to agent\.example\. Connected since /,
+      /not active since .* Its key went to a program on your own computer \(127\.0\.0\.1:5555\)\./,
+      /has not fetched its key yet You typed the code of a machine, started from Basel, Switzerland \(roughly\)\. Approved /,
+      /Where it was started is not known\./,
+      /before the inbox kept how\. It registered to have its key sent to agent\.example and localhost\. Connected since .* or earlier\./,
+    ]) {
+      assert.match(shown(), said);
+    }
+  });
+
+  it('disconnect one only once asked and answered, and say what came of it', async () => {
+    const deletes = (p) => p.world.asked.filter(([method]) => method === 'DELETE');
+    const p = await opened([agent('a')], { [`DELETE ${API}`]: { ok: true } });
+    click(p.dialog, { ca: 'end', id: 'a' });
+    assert.match(p.shown(), /^Disconnect this agent\?\s*Calls itself Some agent.*It loses its access at once\./);
+    await click(p.dialog.body, { ask: 'no' });
+    await settled();
+    assert.deepEqual([deletes(p), /^Programs outside the inbox/.test(p.shown())], [[], true]);
+    click(p.dialog, { ca: 'end', id: 'a' });
+    await click(p.dialog.body, { ask: 'yes' });
+    await settled();
+    assert.deepEqual(deletes(p), [['DELETE', API, { id: 'a' }]]);
+    assert.match(p.shown(), /^Disconnected “Some agent”\./);
+    // As the inbox has it now.
+    assert.equal(p.world.asked.at(-1)[0], 'GET');
+
+    for (const [answer, said] of [
+      [{ status: 503, body: { error: 'The inbox is busy.' } }, /^Could not disconnect “Some agent”: it may still have its access\. The inbox is busy\./],
+      [{ status: 404, body: { error: 'none' } }, /^“Some agent” was not connected any more\./],
+    ]) {
+      const other = await opened([agent('a')], { [`DELETE ${API}`]: answer });
+      click(other.dialog, { ca: 'end', id: 'a' });
+      await click(other.dialog.body, { ask: 'yes' });
+      await settled();
+      assert.match(other.shown(), said);
+    }
   });
 });
