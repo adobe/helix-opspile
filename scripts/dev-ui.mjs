@@ -55,6 +55,8 @@
  * `GET /__dev/consent?case=<name>[&scheme=light|dark]` is the page that connects an agent
  * (src/oauth.js; its cases are `consentCases` of dev-ui-fixtures.mjs), and `GET /__dev/device`,
  * the same way, the one a machine without a browser signs in through (`deviceCases`).
+ * `GET /__dev/connected-agents?case=<name>` gives Dana those agents (`connectedAgentCases` of
+ * dev-ui-fixtures.mjs: `none`, `several`, `misleading`) and opens her list of them (ui/menu.js).
  * `GET /__dev/menu` lists every page of the inbox Worker, and `?case=<name>` opens one with your
  * menu open (ui/menu.js, the same on each; its cases are `menuCases` of dev-ui-fixtures.mjs):
  * the inbox with a thread open, Teams, Customers, Topics, and with `--admin` Portal, COGS and
@@ -103,6 +105,7 @@ import { CHANNEL_REF } from '../src/markdown.js';
 import { ICONS } from '../src/icons.js';
 import { SOUNDS } from '../src/sound.js';
 import { pwa } from '../src/pwa.js';
+import { CONNECTED_AGENTS } from '../src/connectedagents.js';
 import { consentHead, consentResponse, deviceResponse } from '../src/oauth.js';
 import { releaseText } from '../src/agent/withheld.js';
 import {
@@ -171,7 +174,8 @@ import { findPerson } from '../src/kbpeople.js';
 import { pathOwner } from '../src/agent/kbwrite.js';
 import { REVIEW_STAMP } from '../src/agent/topicreview.js';
 import {
-  AGENT, cardCases, consentCases, createStore, deviceCases, DRAFT_TRANSLATIONS, kbChats,
+  AGENT, cardCases, connectedAgentCases, consentCases, createStore, deviceCases,
+  DRAFT_TRANSLATIONS, kbChats,
   linkPreviewFixture, menuCases, OTHER_SLACK_TENANT, COLLEAGUE_FOLLOWS, LIKE_HER_WORK, STARRED,
   TOPIC_FOUND, TOPIC_REVIEWS, TOPIC_ANSWERS, TOPIC_PAGE, TOPIC_REBUILDS, TOPIC_REBUILD_REPORT,
   TOPIC_TEAMS,
@@ -867,6 +871,8 @@ const myTools = {
   },
   oauth: true,
 };
+// The agents that act as Dana (src/connectedagents.js), as GET /api/me/connected-agents answers.
+let connectedAgents = connectedAgentCases().several;
 /** As src/api.js `shownToolRequests`: whether Dana decides each, and who does a routed one. */
 const shownTools = (entry, list) => list.map((r) => ({
   ...r,
@@ -3126,6 +3132,18 @@ async function api(req, res, url) {
     }
     return json(res, { ...await followsNow(req), tech: await followable(adminApi.env) });
   }
+  // The agents that act as Dana (src/connectedagents.js).
+  if (url.pathname === '/api/me/connected-agents') {
+    if (req.method === 'GET') {
+      return json(res, { agents: connectedAgents });
+    }
+    const { id } = await readJson(req);
+    if (!connectedAgents.some((a) => a.id === id)) {
+      return json(res, { error: 'You have no such connected agent.' }, 404);
+    }
+    connectedAgents = connectedAgents.filter((a) => a.id !== id);
+    return json(res, { ok: true, disconnected: id });
+  }
   // Dana's own tools for agents (src/personaladmin.js).
   if (url.pathname === '/api/me/mcp' && req.method === 'GET') {
     return json(res, as ? { readonly: true, servers: [], github: null } : myTools);
@@ -4995,6 +5013,19 @@ const server = createServer(async (req, res) => {
       const scheme = url.searchParams.get('scheme') || undefined;
       const html = schemed(await page.text(), scheme);
       res.writeHead(page.status, Object.fromEntries(page.headers)).end(html);
+      return;
+    }
+    // Dana's list of connected agents, open, with those of the case.
+    if (url.pathname === '/__dev/connected-agents') {
+      const cases = connectedAgentCases();
+      const name = url.searchParams.get('case') || 'several';
+      if (!cases[name]) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+          .end(`no case ${name}: ${Object.keys(cases).join(', ')}\n`);
+        return;
+      }
+      connectedAgents = cases[name];
+      res.writeHead(302, { location: CONNECTED_AGENTS }).end();
       return;
     }
     // The FMC gallery: the guidelines' figures and the stacks, as the inbox draws them.

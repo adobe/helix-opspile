@@ -1905,7 +1905,8 @@ the page you are on, with a menu of the others.
 Your menu, behind your face and name, is the same on every page (`ui/menu.js`, which draws it
 into each page's empty `#menu`; `Header.init` starts it): three columns under who you are (you
 and your view: View as, Personal view, Following; Notifications, Thread Agent with your tools for
-agents, Translation; Appearance, Keyboard, Show me around and Log out), side by side on a screen
+agents, Agents outside the inbox with your connected agents, Translation; Appearance, Keyboard,
+Show me around and Log out), side by side on a screen
 1000px wide or more, one under the other below that, so a phone has the single column it always
 had. **Appearance** is the color scheme, the system's (the default), light or dark, kept per
 browser (`ui/header.js`). The rest are your settings, the same everywhere, and each is set where
@@ -5906,6 +5907,56 @@ colleague's sidebar message, a message steered into the turn. What customers or 
 never makes the agent act as someone. The prompt says the same (the `mcp-servers` section), and
 the grant's sidebar message says it to the agent as its owner's. Switched off or removed, the
 server is gone from the agent, granted or not. See docs/models/PersonalServer.tla.
+
+### Connected agents
+
+The other way round from "Personal MCP servers": the agents outside the inbox, MCP clients of
+opspile's own `/mcp`, that a person let act as them (README, "MCP server"). Each person sees theirs
+in their menu on every page (**Agents outside the inbox**, **Your connected agents**, `ui/menu.js`;
+`/api/me/connected-agents`, `src/connectedagents.js`), and disconnects each. Only their own: an
+admin who views the inbox as someone else gets their own from the API, and the menu shows none then.
+
+**A connection has a row of its own** (`oauth_connections`), one per approval, and its code, its
+device sign-in and its tokens belong to it (`connection`, `ON DELETE CASCADE`). The tokens alone
+could not be the list: every refresh replaces them, so when the person connected was lost within the
+hour, and two sign-ins of one client by one person looked like one. With the row
+
+- **since** is the approval, whatever is refreshed;
+- how it was connected is kept (`via`): the host the key went to, or about where the machine was
+  started, which is what the inbox knows. The client's name is only what it calls itself, and is
+  shown so;
+- to disconnect is to delete one row, and the database takes the rest along, access tokens too. No
+  token can be written for a connection that is gone.
+
+The row is made **with the approval**, not when the client fetches its tokens. Someone who approved
+a stranger's code goes to the list at once, seconds before the machine polls: it is there then
+(`waiting`), and disconnecting it takes the approval back. A disconnect also ends whatever else the
+person approved for that client and it has not redeemed yet. Its id is random and never used again
+(a number could come back for another connection), names it in the list only, and gives no access.
+The list is read from D1's primary, not a replica (`PRIMARY_READS` in `src/d1session.js`): the
+approval's page has no script to keep a bookmark with.
+
+**It cannot be outrun.** A client redeems a code, a device code or a refresh token in one batch
+(`redeem` in `src/oauth.js`): the tokens come from the row that goes, in one transaction. As two
+statements, a disconnect between them found no token to delete, and the new ones lived on. The model
+is [AgentConnection.tla](models/AgentConnection.tla).
+
+**When it was last used** is read off its tokens, without a write for a request. An access token
+lives an hour, so a client at work gets a new one at least that often: one with a token of the last
+hour was active in it, and any other did nothing since its last access token ran out. That is what
+the row says ("active in the last hour", "not active since …"). A refresh counts as activity.
+
+**From before** (migration `oauth_connections`): the tokens there were got a connection per client
+and person, without `via`, since the oldest of them "or earlier"; several sign-ins of one client are
+one there, as nothing tells them apart. Migrations run before the new Worker does, and the one from
+before issues tokens without a connection until then. A trigger (`oauth_tokens_before`) puts those
+in that same connection, made if there is none, so no token is outside the list. Nobody was signed
+out.
+
+`/oauth/revoke` with a refresh token ends the connection, as RFC 7009 asks for the access tokens of
+the same grant. With an access token it ends only that one, as the client may go on with its refresh
+token; and in a connection from before only the token given, as another sign-in may share it. The
+cron (`pruneOauth`) deletes the connections with nothing left: no token, code or device sign-in.
 
 ### Agent tools
 

@@ -1672,8 +1672,23 @@ and kept with the time Slack said it. A member files nothing of the channel for 
 Slack saying to ask later (`ratelimited`) keeps nothing and fails the job, which the queue tries
 again. An app that left gives the channel back to the younger org from the next check on.
 
-**Opspile OAuth codes and tokens.** issued → used or expired (`src/oauth.js`). Single use is
-`DELETE … RETURNING`, so two redemptions cannot both win. The cron removes what ran out.
+**Opspile OAuth codes and tokens.** issued → used, expired, or ended with their connection
+(`src/oauth.js`). A client redeems a code or a refresh token in one batch (`redeem`): the new tokens
+are inserted from the row, and the row is deleted. So two redemptions cannot both win, and one that
+dies leaves either the row or its tokens. The cron removes what ran out.
+
+**Connected agent.** approved (waiting) → active ⇄ quiet → disconnected, given up by its client, or
+ran out (a row of `oauth_connections`; `src/connectedagents.js`, docs/ARCHITECTURE.md, "Connected
+agents"). An approval makes the row in the batch that writes its code or approves its device
+sign-in, and those and every token after them belong to it. Waiting, active and quiet are not
+stored: they are whether it has a token, and one of the last hour. A disconnect is one batch: it
+deletes what that person approved for the client and it has not redeemed, then the row, whose tokens
+go with it. A redemption is one batch too, so it is before the disconnect (its tokens go) or after
+it (it finds nothing). The cron deletes a row with no token, code or device sign-in left; none is
+without one in between. Tokens of the Worker from before the migration come without a connection,
+and a trigger puts them in the one of that client and person from before. Should such a request end
+after a disconnect, seconds after that deploy, its tokens are listed again. The model is
+[AgentConnection.tla](models/AgentConnection.tla).
 
 **Device sign-in of an MCP client.** started → approved or denied → redeemed, or ran out after ten
 minutes (a row of `oauth_devices`; `startDevice`, `decideDevice` and `redeemDevice` in
@@ -1681,11 +1696,12 @@ minutes (a row of `oauth_devices`; `startDevice`, `decideDevice` and `redeemDevi
 tokens are for. One conditional statement decides each step: an answer is an `UPDATE … WHERE
 approved IS NULL AND expires_at > now`, so of two people (or two tabs) the first one counts and the
 other is told that the code no longer works, unless it was their own answer; a poll takes an approved
-row with `DELETE … WHERE client AND approved = 1 AND expires_at > now RETURNING`, so of two polls one
-gets tokens. A denied row stays until it runs out, so that the machine is told. A poll of an
-undecided one writes `polled_at` alone, and only when it did not come too soon (`slow_down`). A
-request that dies after it took the row leaves nothing, as with an authorization code: the machine
-starts again. The cron removes what ran out. The model is [DeviceCode.tla](models/DeviceCode.tla).
+row (`WHERE client AND approved = 1 AND expires_at > now`) in the batch that inserts its tokens from
+it, so of two polls one gets tokens, and one that dies used nothing up. A denied row stays until it
+runs out, so that the machine is told. A poll of an undecided one writes `polled_at` alone, and only
+when it did not come too soon (`slow_down`). Who approved it may still take it back ("Connected
+agent"): the row goes, and the machine is told that its code is not known. The cron removes what ran
+out. The model is [DeviceCode.tla](models/DeviceCode.tla).
 
 **GitHub installation.** seen → allowed → revoked. A row in `github_installations` is the allowance,
 and it is checked each time a client connects. Allowing one closes the GitHub App requests of its
@@ -2807,7 +2823,8 @@ allowed) still replaces the pane, and a sign-in that expired keeps it under the 
 **D1 session.** anywhere → at least as new as a bookmark (src/d1session.js, `D1Bookmark` in
 `ui/app.js`). With D1's read replication on, each `/api/*` request is one session: a read
 (`GET`, `HEAD`) starts from the bookmark the page sent (`x-d1-bookmark`), else at any copy of the
-database (`first-unconstrained`); anything else starts at the primary (`first-primary`), so what
+database (`first-unconstrained`); anything else, and a read of what is written where no page keeps a
+bookmark (`PRIMARY_READS`: the connected agents), starts at the primary (`first-primary`), so what
 it reads before it writes is the latest. Every answer says the session's bookmark, and every room
 event carries the primary's at the time it was sent (`notifyRoom`, one `SELECT 1` there, only
 with `D1_READ_REPLICAS` set), so the reads an event sets off see what it is about. The browser keeps the newest bookmark it has seen,

@@ -25,7 +25,8 @@
  *   each opened from here or turned off; allowing them in this browser, the test and the
  *   troubleshooter, ui/notifyhelp.js), Thread Agent (its reasoning under the threads,
  *   everywhere and in the channel on screen, `channel`, which only the inbox has; your tools for
- *   agents, your MCP servers and your GitHub, in a dialog) and Translation;
+ *   agents, your MCP servers and your GitHub, in a dialog), Agents outside the inbox (your
+ *   connected agents, in a dialog) and Translation;
  * - Appearance (ui/header.js), Keyboard (the page's own keys, `keys`, and the inbox's sheet of
  *   every shortcut, `shortcuts`, else a link to it, /inbox/@me#keys), Show me around (the
  *   inbox's tour, `tour`, else /inbox/@me#tour) and Log out.
@@ -107,6 +108,8 @@ window.Menu = (() => {
         <option value="">As everywhere</option><option value="on">Shown</option><option value="off">Hidden</option></select></div>
       <p class="hint" id="tracesHint"></p>
       <button class="item allow" id="myTools" aria-haspopup="dialog" title="Your MCP servers and your GitHub, which you grant an agent in a thread">Your tools for agents</button></section>
+    <section id="agentsBox" hidden><h4>Agents outside the inbox</h4>
+      <button class="item allow" id="connectedAgents" aria-haspopup="dialog" title="The programs you let act as you in the inbox: see them, and disconnect each">Your connected agents</button></section>
     <section id="translateBox" hidden><h4>Translation</h4>
       <button class="item" id="translateOn" role="switch" aria-checked="true">${CHECK}<span id="translateLabel">Translate threads</span></button>
       <div id="translateList"></div>
@@ -582,7 +585,7 @@ window.Menu = (() => {
   // only while it answers you there, acting as you. Only you see them; not while viewing as
   // someone. Connecting GitHub or signing in to a server leaves the page and comes back to the
   // inbox (the open thread, else your view) with `#tools=`: what happened is said, and the dialog
-  // opens again (TOOLS_ASKED). What cannot be taken back is asked in the dialog (askInTools).
+  // opens again (TOOLS_ASKED). What cannot be taken back is asked in the dialog (askInDialog).
   const TOOLS_ASKED = Address.fragmentOf(location.href);
   // `adding`: the form to add a server is open; `draft`: what it holds while it saves.
   const myTools = {
@@ -696,17 +699,18 @@ window.Menu = (() => {
 
   /**
    * What cannot be taken back, asked in the dialog in place of what it shows (no dialog over the
-   * dialog): true for `yes`; false for Cancel, or once the dialog closes, when it shows them again.
+   * dialog): true for `yes`; false for Cancel, or once the dialog closes, when `back` shows them
+   * again. `what` is the HTML of what it is about, where the question does not name it.
    */
-  function askInTools(dlg, question, detail, yes) {
+  function askInDialog(dlg, question, detail, yes, { what = '', back = renderMyTools } = {}) {
     return new Promise((resolve) => {
       const body = dlg.querySelector('.mt-body');
-      body.innerHTML = `<div class="mt-ask" role="group" aria-label="${esc(question)}"><p><b>${esc(question)}</b></p><p class="hint">${esc(detail)}</p>
+      body.innerHTML = `<div class="mt-ask" role="group" aria-label="${esc(question)}"><p><b>${esc(question)}</b></p>${what}<p class="hint">${esc(detail)}</p>
         <div class="mt-acts mt-submit"><button type="button" data-ask="no">Cancel</button><button type="button" class="danger" data-ask="yes">${esc(yes)}</button></div></div>`;
       const done = (answer) => {
         body.removeEventListener('click', click);
         dlg.removeEventListener('close', closed);
-        if (!answer && dlg.open) renderMyTools(dlg);
+        if (!answer && dlg.open) back(dlg);
         resolve(answer);
       };
       const click = (e) => { const b = e.target.closest('[data-ask]'); if (b) done(b.dataset.ask === 'yes'); };
@@ -754,7 +758,7 @@ window.Menu = (() => {
     }
     const s = myTools.data?.servers.find((x) => String(x.id) === el.dataset.id);
     if (act === 'gh-off') {
-      if (!await askInTools(dlg, 'Disconnect your GitHub account?', 'Agents lose it in every thread you granted it to, and GitHub forgets that you authorized the app.', 'Disconnect')) return;
+      if (!await askInDialog(dlg, 'Disconnect your GitHub account?', 'Agents lose it in every thread you granted it to, and GitHub forgets that you authorized the app.', 'Disconnect')) return;
       await myToolsCall(dlg, 'POST', '/api/me/github/disconnect', {}, 'GitHub is disconnected.');
     } else if (act === 'toggle' && s) {
       await myToolsCall(dlg, 'PUT', '/api/me/mcp', { id: s.id, enabled: !s.enabled }, `${s.name} is ${s.enabled ? 'off' : 'on'}.`);
@@ -766,7 +770,7 @@ window.Menu = (() => {
     } else if (act === 'signout' && s) {
       await myToolsCall(dlg, 'POST', '/api/me/mcp/oauth/disconnect', { id: s.id }, `Signed out of ${s.name}.`);
     } else if (act === 'remove' && s) {
-      if (!await askInTools(dlg, `Remove ${s.name}?`, 'Agents lose it in every thread you granted it to.', 'Remove')) return;
+      if (!await askInDialog(dlg, `Remove ${s.name}?`, 'Agents lose it in every thread you granted it to.', 'Remove')) return;
       await myToolsCall(dlg, 'DELETE', '/api/me/mcp', { id: s.id }, `${s.name} is removed.`);
     }
   }
@@ -800,7 +804,7 @@ window.Menu = (() => {
     myTools.note = note;
     myTools.adding = false;
     myTools.draft = null;
-    let dlg = document.querySelector('dialog.mytools[open]');
+    let dlg = document.querySelector('dialog.mytools:not(.connected)[open]');
     if (!dlg) {
       dlg = toNode(`<dialog class="mytools" aria-labelledby="mytools-title">
         <div class="top"><h2 id="mytools-title">Your tools for agents</h2><button type="button" class="close" data-mt="close" aria-label="Close" title="Close (Esc)"><span class="s2-cross" aria-hidden="true"></span></button></div>
@@ -821,6 +825,102 @@ window.Menu = (() => {
     if (what === 'github') openMyTools({ text: `GitHub is connected as ${TOOLS_ASKED.get('login') || 'you'}. Grant it on the agent's card when it asks.` });
     else if (what === 'connected') openMyTools({ text: `Signed in to ${TOOLS_ASKED.get('server') || 'your server'}.` });
     else if (what === 'error') openMyTools({ text: TOOLS_ASKED.get('error') || 'That did not work.', err: true });
+  }
+
+  // ---- your connected agents -------------------------------------------------------------------
+  // The other way round: the agents outside the inbox (MCP clients of its /mcp) that you let act as
+  // you, on the consent page or with a code (src/oauth.js, src/connectedagents.js). Only yours, not
+  // while viewing as someone. `#connected-agents` opens them: the page that says a code was
+  // approved links there. A client names itself, so its name is shown as what it calls itself,
+  // apart from what the inbox knows: how you connected it, since when and when it was last active.
+  const connected = { busy: false, data: null, note: null };
+
+  const whenAt = (at) => `<time datetime="${esc(at)}">${esc(new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</time>`;
+  const isLocal = (host) => /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(host);
+
+  /** How you connected an agent, as HTML. */
+  function connectedHow(a) {
+    if (a.via === 'redirect') {
+      return isLocal(a.host) ? `Its key went to a program on your own computer (<b>${esc(a.host)}</b>).`
+        : `Its key went to <b>${esc(a.host)}</b>.`;
+    }
+    if (a.via === 'device') {
+      return a.place ? `You typed the code of a machine, started from <b>${esc(a.place)}</b> (roughly).`
+        : 'You typed the code of a machine. Where it was started is not known.';
+    }
+    const hosts = (a.hosts || []).map((h) => `<b>${esc(h)}</b>`);
+    return `You connected it before the inbox kept how.${hosts.length ? ` It registered to have its key sent to ${andList(hosts)}.` : ''}`;
+  }
+  /** An agent: what it calls itself, how it stands, how and since when it is connected. */
+  function connectedWhat(a) {
+    const [st, tone] = {
+      active: ['active in the last hour', ' ok'],
+      waiting: ['approved, has not fetched its key yet', ' warn'],
+    }[a.state] || [`not active since ${whenAt(a.quietSince)}`, ''];
+    return `<div class="mt-what"><div class="mt-name"><b>Calls itself <q><bdi>${esc(a.name)}</bdi></q></b><span class="mt-state${tone}">${st}</span></div>
+      <p class="hint">${connectedHow(a)} ${a.state === 'waiting' ? 'Approved' : 'Connected since'} ${whenAt(a.since)}${a.via ? '' : ' or earlier'}.</p></div>`;
+  }
+
+  function renderConnected(dlg) {
+    const body = dlg.querySelector('.mt-body');
+    const list = connected.data;
+    const note = connected.note ? `<p class="mt-note${connected.note.err ? ' err' : ''}" role="status">${esc(connected.note.text)}</p>` : '';
+    if (!list) { body.innerHTML = connected.note?.err ? note : `${note}<p class="hint">Loading…</p>`; return; }
+    body.innerHTML = `${note}
+      <p class="hint">Programs outside the inbox that you let act as you: they read the inbox of your teams, and reply, react and resolve as you. Only you see them here. What the inbox's own agents may use for you is under Your tools for agents.</p>
+      ${list.length ? `<p class="hint">Each program chose its name itself, and nobody checked it.</p>
+      <section>${list.map((a) => `<div class="mt-row">${connectedWhat(a)}
+        <div class="mt-acts"><button type="button" data-ca="end" data-id="${esc(a.id)}" aria-label="${esc(`Disconnect ${a.name}`)}"${connected.busy ? ' disabled' : ''}>Disconnect</button></div></div>`).join('')}</section>`
+    : '<section><p>No agent is connected.</p></section>'}`;
+  }
+
+  async function loadConnected(dlg) {
+    const res = await request('GET', '/api/me/connected-agents').catch(() => null);
+    if (!dlg.isConnected) return;
+    connected.data = res?.ok ? res.data.agents : null;
+    // What was said stays: that one is disconnected holds, also when the rest does not load.
+    if (!res?.ok) connected.note = { text: [connected.note?.text, res?.data?.error || 'Could not load your connected agents.'].filter(Boolean).join(' '), err: true };
+    renderConnected(dlg);
+  }
+
+  async function connectedClick(dlg, e) {
+    const el = e.target.closest('[data-ca]');
+    if (!el || el.disabled) return;
+    if (el.dataset.ca === 'close') { dlg.close(); return; }
+    const a = connected.data?.find((x) => x.id === el.dataset.id);
+    if (!a || connected.busy) return;
+    const several = a.via ? '' : ' If you connected it more than once back then, all of those end.';
+    const detail = `It loses its access at once. To act as you again, it has to ask, and you have to approve it.${several}`;
+    if (!await askInDialog(dlg, 'Disconnect this agent?', detail, 'Disconnect', { what: connectedWhat(a), back: renderConnected })) return;
+    connected.busy = true;
+    connected.note = null;
+    renderConnected(dlg);
+    const res = await request('DELETE', '/api/me/connected-agents', { id: a.id }).catch(() => null);
+    connected.busy = false;
+    if (res?.ok) connected.note = { text: `Disconnected “${a.name}”.` };
+    else if (res?.status === 404) connected.note = { text: `“${a.name}” was not connected any more.` };
+    // Refused, or no answer: said as what it may be, and the list loaded again says what it is.
+    else connected.note = { text: `Could not disconnect “${a.name}”: it may still have its access. ${res?.data?.error || 'The inbox did not answer.'}`, err: true };
+    await loadConnected(dlg);
+  }
+
+  /** Opens your connected agents. */
+  function openConnected() {
+    if (state.readonly) return;
+    $('menu')?.hidePopover?.();
+    Object.assign(connected, { data: null, note: null });
+    let dlg = document.querySelector('dialog.connected[open]');
+    if (!dlg) {
+      dlg = toNode(`<dialog class="mytools connected" aria-labelledby="connected-title">
+        <div class="top"><h2 id="connected-title">Your connected agents</h2><button type="button" class="close" data-ca="close" aria-label="Close" title="Close (Esc)"><span class="s2-cross" aria-hidden="true"></span></button></div>
+        <div class="mt-body"></div></dialog>`);
+      dlg.addEventListener('click', (e) => connectedClick(dlg, e));
+      dlg.addEventListener('close', () => Dialog.remove(dlg));
+      document.body.append(dlg);
+      dlg.showModal();
+    }
+    renderConnected(dlg);
+    loadConnected(dlg);
   }
 
   // ---- Translation -----------------------------------------------------------------------------
@@ -886,6 +986,7 @@ window.Menu = (() => {
     renderExpert();
     renderNotify();
     renderTraces();
+    $('agentsBox').hidden = state.readonly;
     renderTranslate();
     renderKeys();
     globalThis.Follow?.menu?.();
@@ -915,6 +1016,7 @@ window.Menu = (() => {
       wireTranslate();
       wireKeys();
       $('myTools').onclick = () => openMyTools();
+      $('connectedAgents').onclick = () => openConnected();
       $('menu').addEventListener('beforetoggle', (e) => {
         if (e.newState !== 'open') return;
         render();
@@ -922,6 +1024,7 @@ window.Menu = (() => {
       });
       render();
       myToolsAsked();
+      if (TOOLS_ASKED.has('connected-agents')) openConnected();
       return;
     }
     render();
@@ -946,6 +1049,7 @@ window.Menu = (() => {
     settings: () => state.settings,
     defaults: DEFAULTS,
     openTools: openMyTools,
+    openConnected,
     // Notifications, which the inbox shows, and its troubleshooter.
     canNotify,
     allowed,

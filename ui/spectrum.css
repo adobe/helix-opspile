@@ -807,9 +807,10 @@ dialog.followsheet { width: min(calc(var(--spectrum-spacing-100) * 96), 94vw); m
 dialog.followsheet form { display: flex; flex-direction: column; max-height: 86vh; }
 dialog.followsheet .fs-body { overflow: auto; }
 /* Your menu's dialogs, on every page (ui/menu.js): the notification troubleshooter
-   (ui/notifyhelp.js) and your tools for agents. Each has its title and close button on top and
-   its buttons at the end, as the inbox's confirmations do. The troubleshooter's step scrolls
-   under its title, the drawings of the system's settings as wide as the text. */
+   (ui/notifyhelp.js), your tools for agents and your connected agents. Each has its title and
+   close button on top and its buttons at the end, as the inbox's confirmations do. The
+   troubleshooter's step scrolls under its title, the drawings of the system's settings as wide as
+   the text. */
 dialog:is(.notifyhelp, .mytools) { max-width: min(calc(var(--spectrum-spacing-100) * 70), 92vw); color: var(--ink); }
 dialog:is(.notifyhelp, .mytools) .top { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-200); }
 dialog:is(.notifyhelp, .mytools) .close { flex: none; display: grid; place-items: center; padding: 0; border: 0; cursor: pointer; }
@@ -819,7 +820,8 @@ dialog.notifyhelp { width: min(calc(var(--spectrum-spacing-100) * 70), 94vw); ma
 dialog.notifyhelp form { display: flex; flex-direction: column; max-height: 88vh; }
 dialog.notifyhelp .nh-body { overflow: auto; }
 /* Your tools for agents (your menu, Thread Agent): a row per tool (what it is, how it stands, its
-   actions on the right, under it on a narrow screen), and the form to add a server. */
+   actions on the right, under it on a narrow screen), and the form to add a server. Your connected
+   agents (`.connected`) are rows alike, whose names a stranger chose: whole, broken anywhere. */
 dialog.mytools { width: min(calc(var(--spectrum-spacing-100) * 80), 94vw); max-height: 88vh; overflow: auto; }
 dialog.mytools section { margin-top: var(--spectrum-spacing-400); }
 dialog.mytools h3 { margin: 0; font-size: var(--spectrum-font-size-100); font-weight: var(--spectrum-bold-font-weight); }
@@ -832,7 +834,9 @@ dialog.mytools .mt-row { display: flex; flex-wrap: wrap; align-items: center; ga
   margin-top: var(--spectrum-spacing-200); padding-top: var(--spectrum-spacing-200); border-top: var(--spectrum-border-width-100) solid var(--line); }
 dialog.mytools .mt-what { flex: 1 1 calc(var(--spectrum-spacing-100) * 40); min-width: 0; }
 dialog.mytools .mt-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--spectrum-spacing-100); }
+dialog.mytools .mt-name > b { min-width: 0; overflow-wrap: anywhere; }
 dialog.mytools .mt-acct { white-space: nowrap; }
+dialog.mytools .mt-ask .mt-what { margin-bottom: var(--spectrum-spacing-300); }
 dialog.mytools section > .mt-row:first-child { margin-top: 0; }
 dialog.mytools .mt-state { color: var(--mute); font-size: var(--spectrum-font-size-75); }
 dialog.mytools .mt-state.ok { color: var(--spectrum-positive-visual-color); }

@@ -30,6 +30,7 @@
  *       &unread=1&q=<search>&in=<name>&as=<person>
  *       #m=<message>&at=<message>                      the message in focus, the one at the top
  *       #compose  #tour  #notify=help  #talk           …, Talk's voice panel (`/talk` goes there)
+ *       #connected-agents                              your connected agents (ui/menu.js)
  *   /inbox/admin/teams[/<team>[/<section>[/<file>]]]   Teams: a team, a section of its page
  *   /inbox/admin/customers[/<org>[/<section>[/…]]]     Customers, the same
  *   /inbox/admin/{teams,customers}/_review[/<queue>[/…]]   their Review, a queue, an entry

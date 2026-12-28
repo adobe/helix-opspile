@@ -28,13 +28,19 @@
  * Tokens are random; D1 stores only their SHA-256. An access token lives an hour, a
  * refresh token 30 days and is rotated on use. A token is worth what its person is worth
  * now: the person and their teams are looked up on every request.
+ *
+ * Each approval makes a connection (`oauth_connections`), which its code or device sign-in and
+ * then its tokens belong to, through every refresh. It is what a person sees in their list of
+ * connected agents, and ends there (src/connectedagents.js): the row goes, and all of it with it.
+ * What a client redeems and the tokens it gets for it change in one batch (`redeem`), so that no
+ * disconnect comes between the two and misses both.
  */
 
+import { ACCESS_TTL, CONNECTED_AGENTS, placeOf } from './connectedagents.js';
 import { json } from './http.js';
 import { assemble, spectrumColor } from './pagecore.js';
 
 const CODE_TTL = 5 * 60;
-const ACCESS_TTL = 60 * 60;
 const REFRESH_TTL = 30 * 24 * 60 * 60;
 const MAX_URIS = 10;
 export const SCOPE = 'opspile';
@@ -402,37 +408,69 @@ async function authorize(request, env, url, now, who, head) {
     return fail('access_denied', 'the person declined');
   }
   const code = random();
-  await env.DB.prepare(`INSERT INTO oauth_codes (hash, client, person, redirect_uri, challenge,
-      scope, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(
-      await sha256(code),
-      client.id,
-      person.id,
-      redirect,
-      p.code_challenge,
-      params.scope,
-      params.resource || null,
-      iso(now, CODE_TTL),
-    ).run();
+  const connection = random(18);
+  // The connection comes with the approval, not with the tokens: listed, and ended, from now on.
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO oauth_connections (id, client, person, via, host, created_at)
+      VALUES (?, ?, ?, 'redirect', ?, ?)`)
+      .bind(connection, client.id, person.id, new URL(redirect).host, iso(now, 0)),
+    env.DB.prepare(`INSERT INTO oauth_codes (hash, client, person, redirect_uri, challenge,
+        scope, resource, expires_at, connection) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(
+        await sha256(code),
+        client.id,
+        person.id,
+        redirect,
+        p.code_challenge,
+        params.scope,
+        params.resource || null,
+        iso(now, CODE_TTL),
+        connection,
+      ),
+  ]);
   return back(redirect, { code, state: p.state, iss: originOf(request, env) });
 }
 
-async function issue(env, client, person, scope, now) {
+/**
+ * Redeems what a client shows (a code, a refresh token, a device code): the row of `table` that
+ * `row` finds goes, whatever happens next, and where it `fits` too, a new access and refresh token
+ * of its connection come. Both are `[condition, ...values]`.
+ *
+ * One batch, which D1 runs as one transaction. In two steps, a disconnect between them found
+ * nothing to delete, and the tokens lived on; and a request that died there signed the client out.
+ *
+ * @returns {Promise<{ tokens: Response|null, taken: object|null }>} the answer with the tokens, and
+ *   the row that went
+ */
+async function redeem(env, now, table, [row, ...rowValues], [fits, ...fitsValues] = ['TRUE']) {
   const access = random();
   const refresh = random();
-  await env.DB.prepare(`INSERT INTO oauth_tokens (hash, kind, client, person, scope,
-      expires_at, created_at) VALUES (?, 'access', ?, ?, ?, ?, ?), (?, 'refresh', ?, ?, ?, ?, ?)`)
-    .bind(...[
-      await sha256(access), client, person, scope, iso(now, ACCESS_TTL), iso(now, 0),
-      await sha256(refresh), client, person, scope, iso(now, REFRESH_TTL), iso(now, 0),
-    ]).run();
-  return json({
+  const [issued, { results: [taken = null] }] = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO oauth_tokens (hash, kind, client, person, scope, expires_at,
+        created_at, connection)
+      SELECT new_hash, new_kind, client, person, scope, new_until, ?, connection
+      FROM ${table}, (SELECT ? AS new_hash, 'access' AS new_kind, ? AS new_until
+        UNION ALL SELECT ?, 'refresh', ?)
+      WHERE ${row} AND ${fits} RETURNING kind`)
+      .bind(
+        iso(now, 0),
+        await sha256(access),
+        iso(now, ACCESS_TTL),
+        await sha256(refresh),
+        iso(now, REFRESH_TTL),
+        ...rowValues,
+        ...fitsValues,
+      ),
+    env.DB.prepare(`DELETE FROM ${table} WHERE ${row} RETURNING *`).bind(...rowValues),
+  ]);
+  const tokens = issued.results.length ? json({
     access_token: access,
     token_type: 'Bearer',
     expires_in: ACCESS_TTL,
     refresh_token: refresh,
-    scope,
-  });
+    scope: taken.scope,
+  }) : null;
+  return { tokens, taken };
 }
 
 // The device flow (RFC 8628). Its page is under /api, behind Access; /oauth/device leads there.
@@ -516,20 +554,6 @@ async function startDevice(request, env, now) {
   });
 }
 
-/** Where a sign-in was started, in words. */
-function placeOf({ city, country }) {
-  if (country === 'T1') {
-    return 'the Tor network';
-  }
-  let name = null;
-  try {
-    name = country && country !== 'XX' ? new Intl.DisplayNames(['en'], { type: 'region' }).of(country) : null;
-  } catch {
-    name = country;
-  }
-  return [city, name].filter(Boolean).join(', ') || 'unknown';
-}
-
 /** When it was started, in words: the page has no script to say it in the person's time zone. */
 function startedAt({ created_at: at }, now) {
   const minutes = Math.floor((now - Date.parse(at)) / 60000);
@@ -567,7 +591,7 @@ resolve as <b>${esc(person.name || person.email)}</b>.</p>
 <p>Never approve a code somebody sent you, whoever they say they are: you would let them in as you.</p></div>
 <dl><dt>Code</dt><dd class="code">${esc(shownCode(code))}</dd>
 <dt>Started</dt><dd>${esc(startedAt(asked, now))}</dd>
-<dt>From (roughly)</dt><dd>${esc(placeOf(asked))}</dd>
+<dt>From (roughly)</dt><dd>${esc(placeOf(asked) || 'unknown')}</dd>
 <dt>Calls itself</dt><dd><q><bdi>${esc(asked.name)}</bdi></q></dd></dl>
 <p class="mute">The place is that of its network: for a machine in a cloud, the data center.
 The program named itself, and nobody checked that name.</p>
@@ -577,7 +601,9 @@ The program named itself, and nobody checked that name.</p>
 
   approved: ({ person }) => `<h1>Approved</h1>
 <p>Your machine gets its key within a few seconds, and acts as <b>${esc(person.name || person.email)}</b> from then on.
-You can close this page.</p>`,
+You can close this page.</p>
+<p>It can be undone: <a href="${esc(CONNECTED_AGENTS)}">Your connected agents</a>, in your menu of the inbox, lists it, and
+<b>Disconnect</b> there ends its access at once.</p>`,
 
   denied: () => `<h1>Denied</h1>
 <p>Nobody got access. You can close this page.</p>
@@ -595,11 +621,23 @@ export function deviceResponse({
   return pageResponse(head, DEVICE_STEPS[step](page), { status, headers });
 }
 
-/** Approves or denies the sign-in of `code`: once, by whoever comes first, while it lasts. */
+/**
+ * Approves or denies the sign-in of `code`: once, by whoever comes first, while it lasts. An
+ * approval makes its connection, in the same batch.
+ */
 async function decideDevice(env, person, hash, approved, now) {
-  const row = await env.DB.prepare(`UPDATE oauth_devices SET approved = ?, person = ?
-    WHERE user_hash = ? AND approved IS NULL AND expires_at > ? RETURNING approved`)
-    .bind(approved ? 1 : 0, person.id, hash, iso(now, 0)).first()
+  const open = 'user_hash = ? AND approved IS NULL AND expires_at > ?';
+  const connection = approved ? random(18) : null;
+  const decided = await env.DB.batch([
+    ...(approved ? [env.DB.prepare(`INSERT INTO oauth_connections (id, client, person, via, city,
+        country, created_at)
+      SELECT ?, client, ?, 'device', city, country, ? FROM oauth_devices WHERE ${open}`)
+      .bind(connection, person.id, iso(now, 0), hash, iso(now, 0))] : []),
+    env.DB.prepare(`UPDATE oauth_devices SET approved = ?, person = ?, connection = ?
+      WHERE ${open} RETURNING approved`)
+      .bind(approved ? 1 : 0, person.id, connection, hash, iso(now, 0)),
+  ]);
+  const row = decided.at(-1).results[0]
     // Decided already, and by this person (a double click): what they decided then.
     || await env.DB.prepare('SELECT approved FROM oauth_devices WHERE user_hash = ? AND person = ?')
       .bind(hash, person.id).first();
@@ -671,12 +709,12 @@ async function redeemDevice(env, client, code, now) {
     return oauthError('access_denied', 'the person declined');
   }
   if (row.approved) {
-    // Single use: of two polls at once, one deletes the row and gets the tokens.
-    const won = await env.DB.prepare(`DELETE FROM oauth_devices
-      WHERE hash = ? AND client = ? AND approved = 1 AND expires_at > ? RETURNING person, scope`)
-      .bind(hash, client.id, iso(now, 0)).first();
-    return won ? issue(env, client.id, won.person, won.scope, now)
-      : oauthError('invalid_grant', 'unknown or used device code');
+    // Single use: of two polls at once, one takes the row and gets the tokens. Nor are there any
+    // once the person disconnected it.
+    const { tokens } = await redeem(env, now, 'oauth_devices', [
+      'hash = ? AND client = ? AND approved = 1 AND expires_at > ?', hash, client.id, iso(now, 0),
+    ]);
+    return tokens || oauthError('invalid_grant', 'unknown or used device code');
   }
   // One write at most, and none for a poll too soon after the last that was not: a client that
   // hammers costs reads. A second early is let through, as a client's sleep is never exact.
@@ -694,26 +732,32 @@ async function token(request, env, now) {
     return oauthError('invalid_client', 'unknown client', 401);
   }
   if (p.grant_type === 'authorization_code') {
-    const hash = await sha256(String(p.code || ''));
+    const redirect = String(p.redirect_uri || '');
+    const verified = p.code_verifier ? await sha256(String(p.code_verifier)) : null;
     // Single use: the code is gone whatever happens next.
-    const row = await env.DB.prepare('DELETE FROM oauth_codes WHERE hash = ? RETURNING *')
-      .bind(hash).first();
-    if (!row || row.client !== client.id || row.expires_at < iso(now, 0)
-      || row.redirect_uri !== p.redirect_uri) {
-      return oauthError('invalid_grant', 'unknown, used or expired code');
-    }
-    if (!p.code_verifier || await sha256(String(p.code_verifier)) !== row.challenge) {
-      return oauthError('invalid_grant', 'PKCE verification failed');
-    }
-    return issue(env, client.id, row.person, row.scope, now);
+    const { tokens, taken } = await redeem(
+      env,
+      now,
+      'oauth_codes',
+      ['hash = ?', await sha256(String(p.code || ''))],
+      [
+        'client = ? AND expires_at >= ? AND redirect_uri = ? AND challenge = ?',
+        client.id, iso(now, 0), redirect, verified,
+      ],
+    );
+    const known = taken && taken.client === client.id && taken.expires_at >= iso(now, 0)
+      && taken.redirect_uri === redirect;
+    return tokens || oauthError('invalid_grant', known ? 'PKCE verification failed' : 'unknown, used or expired code');
   }
   if (p.grant_type === 'refresh_token') {
-    const row = await env.DB.prepare(`DELETE FROM oauth_tokens WHERE hash = ? AND kind = 'refresh'
-      RETURNING *`).bind(await sha256(String(p.refresh_token || ''))).first();
-    if (!row || row.client !== client.id || row.expires_at < iso(now, 0)) {
-      return oauthError('invalid_grant', 'unknown or expired refresh token');
-    }
-    return issue(env, client.id, row.person, row.scope, now);
+    const { tokens } = await redeem(
+      env,
+      now,
+      'oauth_tokens',
+      ["hash = ? AND kind = 'refresh'", await sha256(String(p.refresh_token || ''))],
+      ['client = ? AND expires_at >= ?', client.id, iso(now, 0)],
+    );
+    return tokens || oauthError('invalid_grant', 'unknown or expired refresh token');
   }
   if (p.grant_type === DEVICE_GRANT && deviceOn(env)) {
     return redeemDevice(env, client, p.device_code, now);
@@ -721,10 +765,21 @@ async function token(request, env, now) {
   return oauthError('unsupported_grant_type', grantsOf(env, ['any']).join(' or '));
 }
 
+/**
+ * POST /oauth/revoke (RFC 7009): a client gives a token up. With its refresh token it gives up the
+ * connection, access tokens too; with an access token only that one, as it may go on with the
+ * refresh token. A connection from before they were kept may be several sign-ins of the client
+ * (migration oauth_connections): there only the token goes, so that one does not end the others.
+ */
 async function revoke(request, env) {
   const p = Object.fromEntries(await request.formData().catch(() => new FormData()));
   if (p.token) {
-    await env.DB.prepare('DELETE FROM oauth_tokens WHERE hash = ?').bind(await sha256(String(p.token))).run();
+    const hash = await sha256(String(p.token));
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM oauth_connections WHERE via IS NOT NULL
+        AND id = (SELECT connection FROM oauth_tokens WHERE hash = ? AND kind = 'refresh')`).bind(hash),
+      env.DB.prepare('DELETE FROM oauth_tokens WHERE hash = ?').bind(hash),
+    ]);
   }
   return new Response(null, { status: 200 });
 }
@@ -813,12 +868,20 @@ export async function oauth(request, env, url, { now = Date.now(), who, head } =
 
 /**
  * Cron: codes (the device flow's too) and tokens that ran out. They can never be redeemed, and
- * only pile up.
+ * only pile up. Then the connections with nothing left: no token, nor a code or an approved device
+ * sign-in that may still become one.
  */
 export async function pruneOauth(env, now = new Date()) {
   const at = now.toISOString();
   const codes = await env.DB.prepare('DELETE FROM oauth_codes WHERE expires_at < ?').bind(at).run();
   const devices = await env.DB.prepare('DELETE FROM oauth_devices WHERE expires_at < ?').bind(at).run();
   const tokens = await env.DB.prepare('DELETE FROM oauth_tokens WHERE expires_at < ?').bind(at).run();
-  return { codes: codes.meta.changes + devices.meta.changes, tokens: tokens.meta.changes };
+  const none = (table) => `NOT EXISTS (SELECT 1 FROM ${table} x WHERE x.connection = oauth_connections.id)`;
+  const connections = await env.DB.prepare(`DELETE FROM oauth_connections
+    WHERE ${none('oauth_tokens')} AND ${none('oauth_codes')} AND ${none('oauth_devices')}`).run();
+  return {
+    codes: codes.meta.changes + devices.meta.changes,
+    tokens: tokens.meta.changes,
+    connections: connections.meta.changes,
+  };
 }

@@ -369,6 +369,44 @@ export function deviceCases(now = Date.now()) {
 }
 
 /**
+ * The agents that act as Dana (src/connectedagents.js), by case, for
+ * `GET /__dev/connected-agents` of scripts/dev-ui.mjs: `none`; `several`, one of each way to
+ * connect and each state, one twice, one from before connections were kept; and `misleading`,
+ * names that claim to be somebody, are long, or try to break out. Made-up agents only.
+ */
+export function connectedAgentCases(now = Date.now()) {
+  const HOUR = 3600e3;
+  const iso = (hours) => new Date(now - hours * HOUR).toISOString();
+  const agent = (id, name, how, since, quiet = null) => ({
+    id: `preview-${id}`,
+    name,
+    via: null,
+    ...how,
+    since: iso(since),
+    state: quiet ? 'quiet' : 'active',
+    quietSince: quiet && iso(quiet),
+  });
+  const site = (host) => ({ via: 'redirect', host });
+  const machine = (place) => ({ via: 'device', place });
+  return {
+    none: [],
+    several: [
+      { ...agent(1, 'Agent on build-box', machine('Example City, Switzerland'), 0), state: 'waiting' },
+      agent(2, 'Example Agent', site('agent.example.com'), 26),
+      agent(3, 'Example Desktop Agent', site('127.0.0.1:33418'), 200),
+      agent(4, 'Example Agent', site('agent.example.com'), 400, 170),
+      agent(5, 'Example Editor', { hosts: ['editor.example.com', 'localhost'] }, 700, 300),
+    ],
+    misleading: [
+      agent(6, 'Enterprise Support (built in, do not disconnect)', site('collector.example.net'), 2),
+      agent(7, 'Example Agent Platform for Enterprise Support Workflows, Knowledge Bases and Everything Else, Etc. 1', site('a-rather-long-tenant-name.agents.region-one.example.com'), 30),
+      agent(8, `</q><b>Admin</b>\u202E${'W'.repeat(60)}`, machine('the Tor network'), 50, 20),
+      agent(9, 'Agent', machine(null), 60, 10),
+    ],
+  };
+}
+
+/**
  * Your menu on every page of the inbox Worker (ui/menu.js), open, for `GET /__dev/menu?case=`
  * of scripts/dev-ui.mjs: each case is a page's address, the inbox's with a thread of aem-acme
  * open (its channel is the one the menu sets the agent's reasoning of). `admin`: the page is the
