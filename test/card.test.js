@@ -14,13 +14,15 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   briefOf, cardDocument, cardFacts, cardImages, cardPng, cardResponse, cardToken, initialsOf,
-  inRanges, LEVELS, previewPage, readCardToken, reducedFacts, reducedOf, teamsPreview,
-  TEAMS_PREVIEW_RANGES, unfurlBlocks, unfurlerPreview,
+  inRanges, LEVELS, previewPage, readCardToken, reducedFacts, reducedOf, REQUEST_TITLES,
+  teamsPreview, TEAMS_PREVIEW_RANGES, unfurlBlocks, unfurlerPreview,
 } from '../src/card.js';
 import {
   audienceOf, MAX_LOOKUPS, MAX_MEMBERS, unfurlOnEvent,
 } from '../src/unfurl.js';
 import { seal } from '../src/post.js';
+import { KINDS, requestKey } from '../src/requestkeys.js';
+import { threadHref } from '../src/address.js';
 import { d1 } from './d1.js';
 
 const ORIGIN = 'https://inbox.example';
@@ -446,7 +448,7 @@ describe('previews of unfurlers known by their user agent', () => {
     assert.match(missing.body, /<meta property="og:title" content="opspile">/);
     assert.doesNotMatch(missing.body, /og:image/);
     for (const path of [
-      PATH.replace('C1:100', 'C1:300'), '/inbox/@admin/request/-/channel:slack:E1:C1', '/inbox',
+      PATH.replace('C1:100', 'C1:300'), '/inbox/@admin/request/-/nokind:1', '/inbox',
       '/inbox/@edge', '/inbox/@edge/teams/acme', '/inbox/admin/teams/edge', '/inbox/topics', '/inbox/no/such/page',
     ]) {
       // eslint-disable-next-line no-await-in-loop
@@ -470,6 +472,50 @@ describe('previews of unfurlers known by their user agent', () => {
         assert.doesNotMatch(page, /\/preview/);
       }
     }
+  });
+
+  it('say of a request which kind it is, as its address does, and look nothing up', async () => {
+    const untouched = new Proxy({}, { get: () => assert.fail('D1 was asked') });
+    const env = envOf(untouched);
+    const page = async (path, e = env) => {
+      const { body, ...rest } = await answer(await ask(e, path));
+      const tag = addressTag(path.replaceAll('&', '&#x26;'));
+      assert.ok(body.includes(tag), path);
+      return { ...rest, body: body.replace(tag, '') };
+    };
+    const link = (kind, id) => threadHref({ team: 'admin', org: `_request-${kind}`, thread: requestKey(kind, id) });
+    const neutral = await page('/inbox/topics');
+    assert.deepEqual(Object.keys(REQUEST_TITLES).toSorted(), KINDS.toSorted());
+    assert.equal(new Set(Object.values(REQUEST_TITLES)).size, KINDS.length);
+    /* eslint-disable no-await-in-loop */
+    for (const kind of KINDS) {
+      const one = await page(link(kind, '1'));
+      const title = REQUEST_TITLES[kind].replaceAll('\'', '&#x27;');
+      assert.ok(one.body.replaceAll('\'', '&#x27;').includes(`<meta property="og:title" content="${title}">`), kind);
+      assert.match(one.body, /og:description" content="A request in opspile, the ops inbox: sign in to read it\."/);
+      assert.doesNotMatch(one.body, /og:image/);
+      assert.deepEqual([one.status, one.headers], [neutral.status, neutral.headers]);
+      for (const path of [
+        link(kind, '999999'), link(kind, 'slack:E1:U1'), `${link(kind, '1')}?f.org=acme&not.kind=x`,
+      ]) {
+        assert.deepEqual(await page(path), one, path);
+      }
+    }
+    for (const kind of ['nokind', 'constructor', '__proto__']) {
+      assert.deepEqual(await page(link(kind, '1')), neutral, kind);
+    }
+    /* eslint-enable no-await-in-loop */
+    // One that exists answers as one that does not.
+    const db = world();
+    db.sqlite.prepare(`INSERT INTO member_requests (id, team, email, requested_by, requested_at)
+      VALUES (1, 'edge', 'new@adobe.example', 'dana@adobe.example', '2026-12-10T14:00:00Z')`).run();
+    const there = await page(link('member', '1'), envOf(db));
+    assert.deepEqual(there, await page(link('member', '2'), envOf(db)));
+    assert.deepEqual(there, await page(link('member', '1')));
+    // Teams gets the inbox's name, as before.
+    const url = new URL(`${ORIGIN}${link('member', '1')}`);
+    const teams = await teamsPreview(new Request(url, { headers: { 'cf-connecting-ip': '52.112.95.133' } }), envOf(db), url, { access: async () => null });
+    assert.equal(await teams.text(), previewPage(null));
   });
 
   it('are 404 without the user agent, for a write, and for anything but the inbox', async () => {

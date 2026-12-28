@@ -32,7 +32,7 @@ still answer.
 | --- | --- |
 | `POST /slack/events`, `POST /slack/events/<name>` | Slack Events API request URL: of the first Slack app, and of the app of another Slack org named `<name>` in `SLACK_APPS` ([Slack orgs](#slack-orgs)), each verified with its own signing secret. Rejects requests without a valid signature (401). Answers `url_verification`; stores every event callback in pile 1 (without Slack's verification `token`) before acknowledging it, and answers 500 if that fails so Slack retries. A `link_shared` event (a message with a link to a thread of the inbox) is answered with `chat.unfurl` after that: the thread's card and a line under it, when whoever shared it may see it; the full card in a conversation whose every member is Adobe's, the brief one where Slack does not say who is in it (or it is too large to know), nothing in one with anyone outside Adobe, a guest who never wrote too (`src/unfurl.js`, see "Link previews" in docs/ARCHITECTURE.md). |
 | `GET /card/<token>.png` | A thread's link preview card (`src/card.js`): a 1200×630 PNG of its key facts, the customer's icon and (the full card only) the faces of who wrote in it, which Browser Run draws (`BROWSER_RUN_TOKEN`) and the data center keeps for as long as nothing on it changes. Public, outside Access: the token, signed with a key of `TOKEN_KEY`'s, names the thread and the level (`full` for Slack's unfurls in conversations of Adobe's people only, for 30 days; `brief` for Teams' previews and the Slack conversations whose members the app cannot know; `reduced` for the unfurlers known by their user agent), and only the unfurls and the preview pages carry one. 404 for any other token, 503 where Browser Run drew nothing. |
-| `GET /preview/inbox/…` | The preview page of `/inbox/…` for the link unfurlers known by their user agent (`unfurlerPreview` in `src/card.js`): Open Graph tags with a thread's reduced card, the inbox's name for anything else, and the `/inbox/…` address as `og:url`. Public, outside Access; a redirect rule of the zone sends their requests here ([Unfurlers' link previews](#inbox-and-access)). 404 without the user agent, 429 over `PREVIEW_LIMIT`. |
+| `GET /preview/inbox/…` | The preview page of `/inbox/…` for the link unfurlers known by their user agent (`unfurlerPreview` in `src/card.js`): Open Graph tags with a thread's reduced card, which kind of request a request is, the inbox's name for anything else, and the `/inbox/…` address as `og:url`. Public, outside Access; a redirect rule of the zone sends their requests here ([Unfurlers' link previews](#inbox-and-access)). 404 without the user agent, 429 over `PREVIEW_LIMIT`. |
 | `POST /teams/notify` | Microsoft Graph change-notification URL. Echoes `validationToken`. Drops notifications whose `clientState` is not `GRAPH_CLIENT_STATE`, stores the rest in pile 1, answers 202, then fetches and stores the message. Its log line has how long each step took (`steps`: `body`, `hash`, `r2`, `queue`) and in all (`ms`); a step over 1.5 s is logged while it runs (`slow`, with the notification's resource), since Graph cancels a notification it has had no answer to within seconds. |
 | `POST /teams/lifecycle` | Graph lifecycle-notification URL. Stores lifecycle notifications the same way, then renews (`reauthorizationRequired`) or recreates (`subscriptionRemoved`) the subscription. `missed` starts a catch-up of the last two hours. |
 | `GET /` | Redirects to `/inbox`. |
@@ -339,12 +339,13 @@ status 302 and *Preserve query string*. The unfurler follows it with the same us
 condition leaves Teams' addresses their brief card, whatever user agent they send.
 
 Anybody can send this user agent, so what is there is public: a thread's reduced card (the
-customer's name and icon, the platform, how many messages, when the last one was), or the inbox's
-name for a thread that is not there and any other page, alike. The Worker answers 404 without the
-user agent, which is less noise and no protection. So that a client that links its card to the
-page's address does not send people to that 404, the page's `og:url` is the inbox's own address of
-what was asked for (`/inbox/…`, on `PUBLIC_ORIGIN`), whether or not it is there. Deploy the Worker
-first, then create the rule, and check it with a thread's address:
+customer's name and icon, the platform, how many messages, when the last one was), for a request
+only which kind it is, as its address says (whether it exists or not: nothing is looked up), or the
+inbox's name for a thread that is not there and any other page, alike. The Worker answers 404
+without the user agent, which is less noise and no protection. So that a client that links its card
+to the page's address does not send people to that 404, the page's `og:url` is the inbox's own
+address of what was asked for (`/inbox/…`, on `PUBLIC_ORIGIN`), whether or not it is there. Deploy
+the Worker first, then create the rule, and check it with a thread's address:
 
 ```sh
 HOST=https://<inbox host>

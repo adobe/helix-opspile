@@ -45,6 +45,7 @@ import { TECH_MIN } from './label.js';
 import { orgMailDomains } from './orgpartners.js';
 import { spectrumTokens } from './pagecore.js';
 import { sha256 } from './raw.js';
+import { isRequestKey, parseRequestKey } from './requestkeys.js';
 import {
   isResolved, mergeFacts, resolution, resolutionFacts, signalFacts,
 } from './resolve.js';
@@ -589,8 +590,37 @@ export function inRanges(ip, ranges) {
   });
 }
 
-/** The preview page's title and description, of the card facts `f` at `level` (brief, reduced). */
-function previewText(f, level) {
+/**
+ * What the unfurlers' page of a link to a request (src/requestkeys.js) is titled, by its kind, for
+ * someone who has never seen the inbox. Fixed words: the page is public (`unfurlerPreview`).
+ */
+export const REQUEST_TITLES = {
+  channel: 'Request: which team gets a channel?',
+  member: 'Request: a new member for a team',
+  portal: 'Request: a customer asks for a support channel',
+  integration: 'Request: someone asks for access to support',
+  embed: 'Request: who may join a support channel?',
+  merge: 'Request: are two customers one company?',
+  partner: 'Request: does one company work for another?',
+  bot: 'Request: whose bot is this?',
+  account: 'Request: whose staff account is this?',
+  person: 'Request: are two accounts one person?',
+  tech: 'Request: conflicting definitions of a technology',
+  rule: 'Request: two teams\' rules match the same channels',
+  question: 'Request: a question for a colleague',
+  github: 'Request: connect a GitHub organization',
+  tool: 'Request: an agent asks for a tool',
+  follow: 'Request: something a team follows has changed',
+};
+
+/**
+ * The preview page's title and description, of the card facts `f` at `level` (brief, reduced), or
+ * of a request of kind `request`.
+ */
+function previewText(f, level, request) {
+  if (REQUEST_TITLES[request]) {
+    return { title: REQUEST_TITLES[request], description: 'A request in opspile, the ops inbox: sign in to read it.' };
+  }
   if (!f) {
     return { title: 'opspile', description: 'The ops inbox: sign in to read it.' };
   }
@@ -612,10 +642,13 @@ function previewText(f, level) {
  * The page a link preview service is given for an address of the inbox: its Open Graph tags, of
  * the card facts `f` at `level` (`brief` for Teams, `reduced` for the unfurlers known by their user
  * agent; no facts: the inbox's name only) with the card's `image`. `address` is the page's own, for
- * a page served at another one (`og:url`).
+ * a page served at another one (`og:url`); `request` is the kind of the request it is of, which has
+ * no facts.
  */
-export function previewPage(f, { image = null, level = 'brief', address = null } = {}) {
-  const { title, description } = previewText(f, level);
+export function previewPage(f, {
+  image = null, level = 'brief', address = null, request: kind = null,
+} = {}) {
+  const { title, description } = previewText(f, level, kind);
   const meta = (property, content) => h('meta', { property, content });
   const tree = h('html', { lang: 'en' }, [
     h('head', [
@@ -707,6 +740,12 @@ async function overLimit(request, env) {
  * page's address, and `/preview/…` is a 404 in a browser. It is the request's own words, with
  * nothing looked up, so it does not tell a thread that is there from one that is not.
  *
+ * A request of the admin inbox (`request:<kind>:<id>`) gets a page that says which kind it is, as
+ * its address does, and nothing is looked up for it. Many of their ids are row numbers, which
+ * anyone can count through: facts, or a page that differs where the request exists, would tell
+ * strangers which customers have requests. So every id of a kind gets the same page, and a kind
+ * there is none of the inbox's name.
+ *
  * The user agent is no protection, anyone can send it: without it the answer is 404, so that
  * crawlers and people who try the path are less noise. What keeps a thread's facts from who should
  * not have them is that the reduced card has none.
@@ -724,13 +763,16 @@ export async function unfurlerPreview(request, env, url) {
   }
   const read = readInbox(`${url.origin}${path}${url.search}`);
   const thread = read && read.thread;
-  const f = thread ? await reducedFacts(env, thread) : null;
+  const asked = parseRequestKey(thread);
+  const f = thread && !isRequestKey(thread) ? await reducedFacts(env, thread) : null;
   // The token names the thread as the address did: whoever has it learns no other's.
   const image = f ? await cardUrl(env, thread, 'reduced') : null;
   const origin = String(env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
   const address = origin ? `${origin}${path}${url.search}` : null;
   console.log(JSON.stringify({ route: 'preview', via: 'unfurler', thread: Boolean(f) }));
-  return new Response(request.method === 'HEAD' ? null : previewPage(f, { image, level: 'reduced', address }), { headers: PAGE_HEADERS });
+  return new Response(request.method === 'HEAD' ? null : previewPage(f, {
+    image, level: 'reduced', address, request: asked && asked.kind,
+  }), { headers: PAGE_HEADERS });
 }
 
 // ---- the picture ------------------------------------------------------------------------------
