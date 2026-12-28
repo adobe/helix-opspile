@@ -32,7 +32,11 @@ import { slackToken } from './slackapps.js';
  * Those are written by opspile, so they are never prompt injections: the thread agents read
  * them as they are, unchecked (src/agent/delivery.js `verdictsOf`), and the inbox never shows
  * them as withheld. Other bots, Adobe's too (src/ourbots.js), are not the app and stay
- * untrusted. A message that a person posted as the app (`app_posts`) counts too, should the
+ * untrusted: this check goes by the accounts below, never by whose a bot is (`identities.ours`).
+ * The same accounts are Adobe's by themselves, without an admin saying so: src/ourbots.js asks
+ * here (`appAccounts`, `appAccountsSoon`) which they are.
+ *
+ * A message that a person posted as the app (`app_posts`) counts too, should the
  * platform's account not be known. An account that cannot be looked up (Slack down) is not an
  * answer: the message is checked as any bot's, and is known for the app's the next time.
  */
@@ -40,9 +44,13 @@ import { slackToken } from './slackapps.js';
 /** The app's accounts by `<source>:<tenant>`, per isolate, for a day: `{ ids, at }`. */
 const accounts = new Map();
 
+/** When `appAccountsSoon` last got no answer, by `<source>:<tenant>`, per isolate. */
+const unanswered = new Map();
+
 /** Forgets the accounts looked up (tests). */
 export function resetAppAccounts() {
   accounts.clear();
+  unanswered.clear();
 }
 
 /** The Discord bot's user id from its token (base64 of the id, then two more parts), or null. */
@@ -111,6 +119,35 @@ export async function appAccounts(env, source, tenant, now = Date.now()) {
     }));
     return null;
   }
+}
+
+/** How long `appAccountsSoon` waits for the platform, and then leaves it alone. */
+export const SOON_MS = 2000;
+export const AGAIN_MS = 60 * 1000;
+
+/**
+ * `appAccounts` for what must not wait for a platform that is down (a message being normalized,
+ * an admin's answer): null as well when it took longer than `waitMs`, and without asking for
+ * AGAIN_MS after a null, so an outage costs a burst of bots' messages one wait, not one each.
+ */
+export async function appAccountsSoon(env, source, tenant, {
+  now = Date.now(), waitMs = SOON_MS,
+} = {}) {
+  const key = `${source}:${tenant}`;
+  if (!accounts.has(key) && (unanswered.get(key) || 0) > now - AGAIN_MS) {
+    return null;
+  }
+  let timer;
+  const ids = await Promise.race([appAccounts(env, source, tenant, now), new Promise((resolve) => {
+    timer = setTimeout(resolve, waitMs, null);
+  })]);
+  clearTimeout(timer);
+  if (ids) {
+    unanswered.delete(key);
+  } else {
+    unanswered.set(key, now);
+  }
+  return ids;
 }
 
 /** `thread|id`, how ownPosts names a message. */

@@ -47,6 +47,7 @@ import { olderOwner } from './slackowner.js';
 import { copyThreadFiles } from './threadfiles.js';
 import { isTeamsFileKey, withTeamsFiles } from './teamsfiles.js';
 import { followChange, followMessage, refile } from './refile.js';
+import { claimOwn } from './ourbots.js';
 import { runCatchUp } from './catchup.js';
 import { IMPORT_VIA, runImport } from './history.js';
 import { notifyRoom } from './notify.js';
@@ -137,7 +138,8 @@ async function botName(env, ref) {
 /**
  * `{ author, person }`: the frontmatter author and the D1 person id, if known. A bot with a bot
  * id (`message`'s platform and tenant, as its author key) is staff when an admin said it is
- * Adobe's (`ours`, src/lookup.js botIdentity), and goes by the name an admin gave it.
+ * Adobe's (`ours`, src/lookup.js botIdentity), or it is the opspile app's own account
+ * (src/ourbots.js claimOwn), and goes by the name an admin gave it.
  */
 async function resolveAuthor(env, ref, message = {}) {
   if (!ref.userId) {
@@ -145,9 +147,11 @@ async function resolveAuthor(env, ref, message = {}) {
     const name = ref.name || (slackBot ? await botName(env, ref) : null);
     const kind = ref.kind || 'bot';
     const bot = ref.botId && kind === 'bot' && message.source && message.tenant
-      ? await botIdentity(env, {
+      ? await claimOwn(env, {
+        source: message.source, tenant: message.tenant, userId: ref.botId,
+      }, await botIdentity(env, {
         source: message.source, tenant: message.tenant, botId: ref.botId, name, avatar: ref.avatar,
-      })
+      }))
       : null;
     return {
       author: {
@@ -159,7 +163,7 @@ async function resolveAuthor(env, ref, message = {}) {
       person: null,
     };
   }
-  const identity = await getIdentity(env, ref);
+  const identity = await claimOwn(env, ref, await getIdentity(env, ref));
   return { author: toAuthor(env, identity), person: identity.person || null };
 }
 

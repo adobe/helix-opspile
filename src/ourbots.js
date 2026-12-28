@@ -27,10 +27,20 @@
  * others are resolved threads there, where what was said of them can be changed. A bot may also
  * only post alerts (`alerts`, migration 0090): the threads it starts are alerts
  * (src/alertbots.js).
+ *
+ * The opspile app's own accounts (`appAccounts`, src/ownposts.js) are Adobe's by themselves:
+ * nobody is asked, and an admin's say on one, before or since, does not count. They are kept as
+ * `ours` 1, said by BY_APP, so all that reads `ours` has them on Adobe's side: from the account's
+ * first message on (`claimOwn`, in the normalizer), and by the cron (`settleOwnBots`), which finds
+ * the accounts written before, and those whose platform could not say then. A lookup that failed
+ * is no answer: nothing is written, and the next message or cron run asks again. Being `ours`
+ * changes nothing of how the agents read a bot: only `ownPosts` exempts the app's from the
+ * prompt-injection check. docs/models/OwnBot.tla.
  */
 
 import { json } from './http.js';
 import { toAuthor } from './lookup.js';
+import { appAccounts, appAccountsSoon } from './ownposts.js';
 import { enqueueMoves } from './refile.js';
 
 const KEY = "i.source || ':' || i.tenant || ':' || i.user_id";
@@ -40,6 +50,85 @@ const splitKey = (key) => {
   const [source, tenant, ...rest] = String(key || '').split(':');
   return [source, tenant, rest.join(':')];
 };
+
+/** Who said the app's own account is Adobe's (`ours_by`): the app. An admin is an address. */
+export const BY_APP = 'opspile';
+
+/**
+ * How long after an account was settled the cron looks at its messages again: one that was being
+ * normalized meanwhile, its author looked up before, may be written on the other side after.
+ */
+export const RECHECK_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Settles the app's own account `{ source, tenant, userId }` as Adobe's, over an admin's say, with
+ * the messages it wrote before (as `setBot` moves them; no bot's message counts for its thread's
+ * `last_staff`). Writes only what is not so yet; returns `{ settled, messages }`, the rows written.
+ */
+async function settleOwn(env, { source, tenant, userId }, now = Date.now()) {
+  const [account, messages] = await env.DB.batch([
+    env.DB.prepare(`UPDATE identities SET ours = 1, ours_by = ?1, ours_at = ?2
+      WHERE source = ?3 AND tenant = ?4 AND user_id = ?5 AND kind = 'bot' AND ours_by IS NOT ?1`)
+      .bind(BY_APP, new Date(now).toISOString(), source, tenant, userId),
+    env.DB.prepare('UPDATE messages SET staff = 1 WHERE author_key = ? AND staff != 1')
+      .bind(`${source}:${tenant}:${userId}`),
+  ]);
+  return { settled: account.meta?.changes || 0, messages: messages.meta?.changes || 0 };
+}
+
+/**
+ * `identity`, the account `ref` (`{ source, tenant, userId }`) of a message's author, as Adobe's
+ * when it is the app's own, which is settled in D1 then. Anyone else's, and one the platform could
+ * not say of in time, stays as it is. Never throws, and asks nothing about an account settled.
+ */
+export async function claimOwn(env, ref, identity) {
+  if (!identity || identity.kind !== 'bot' || identity.ours_by === BY_APP) {
+    return identity;
+  }
+  const ids = await appAccountsSoon(env, ref.source, ref.tenant);
+  if (!ids || !ids.includes(ref.userId)) {
+    return identity;
+  }
+  try {
+    await settleOwn(env, ref);
+  } catch (e) {
+    // The message is Adobe's all the same; the cron settles the account.
+    console.warn(JSON.stringify({ route: 'normalize', ownBot: 'unsettled', error: e.message }));
+  }
+  return { ...identity, ours: 1, ours_by: BY_APP };
+}
+
+/**
+ * The cron's part: the app's own accounts among the bots D1 has that are not settled yet, and the
+ * messages of those settled in the last RECHECK_MS. One read of D1 once all are, since the
+ * accounts themselves are known for a day (`appAccounts`). Returns `{ settled, messages, unknown }`
+ * (`unknown`: the places whose platform could not say, asked again by the next run).
+ */
+export async function settleOwnBots(env, now = Date.now()) {
+  const { results } = await env.DB.prepare(`SELECT source, tenant, user_id, ours_by, ours_at
+    FROM identities WHERE kind = 'bot' AND (ours_by IS NOT ? OR ours_at > ?)`)
+    .bind(BY_APP, new Date(now - RECHECK_MS).toISOString()).all();
+  const out = { settled: 0, messages: 0, unknown: 0 };
+  const places = new Map();
+  for (const r of results || []) {
+    const place = `${r.source}:${r.tenant}`;
+    if (r.ours_by !== BY_APP && !places.has(place)) {
+      // eslint-disable-next-line no-await-in-loop
+      const ids = await appAccounts(env, r.source, r.tenant, now);
+      places.set(place, ids || []);
+      out.unknown += ids ? 0 : 1;
+    }
+    if (r.ours_by === BY_APP || places.get(place).includes(r.user_id)) {
+      // eslint-disable-next-line no-await-in-loop
+      const done = await settleOwn(env, {
+        source: r.source, tenant: r.tenant, userId: r.user_id,
+      }, now);
+      out.settled += done.settled;
+      out.messages += done.messages;
+    }
+  }
+  return out;
+}
 
 /** A bot's row as the page shows it. */
 function botOf(env, r) {
@@ -55,7 +144,9 @@ function botOf(env, r) {
     displayAvatar: r.display_avatar || null,
     // true, false (an admin said it is not), or null (nobody said).
     ours: r.ours === null || r.ours === undefined ? null : Boolean(r.ours),
-    oursBy: r.ours_by || null,
+    // Whether it is the opspile app's own account, Adobe's with nobody asked.
+    own: r.ours_by === BY_APP,
+    oursBy: r.ours_by === BY_APP ? null : r.ours_by || null,
     oursAt: r.ours_at || null,
     // Whether it only posts alerts: the threads it starts are alerts (src/alertbots.js).
     alerts: Boolean(r.alerts),
@@ -232,6 +323,8 @@ async function refileStarted(env, key) {
  * (`messages.staff`, the thread list's participants); the thread view reads the account for those
  * written before (src/api.js, accountAuthor), and the ones it writes from now on say so themselves.
  *
+ * Refused (409) for the opspile app's own account, which is Adobe's whatever anyone says.
+ *
  * `alerts`: whether it only posts alerts. The threads it started are re-filed as alerts (or as
  * conversations again, where their channel is one), and so are the ones it starts from now on
  * (src/alertbots.js).
@@ -262,10 +355,20 @@ export async function setBot(env, me, body) {
     return json({ error: 'give the bot\'s key' }, 400);
   }
   const where = 'WHERE source = ? AND tenant = ? AND user_id = ? AND kind = \'bot\'';
-  const before = await env.DB.prepare(`SELECT name, display_name, alerts FROM identities ${where}`)
+  const before = await env.DB.prepare(`SELECT name, display_name, alerts, ours_by
+    FROM identities ${where}`)
     .bind(source, tenant, userId).first();
   if (!before) {
     return json({ error: 'no such bot' }, 404);
+  }
+  const refused = () => json({ error: 'that is opspile\'s own account: Adobe\'s, whatever anyone says' }, 409);
+  if (body.ours !== undefined) {
+    const own = before.ours_by === BY_APP
+      || (await appAccountsSoon(env, source, tenant) || []).includes(userId);
+    if (own) {
+      await settleOwn(env, { source, tenant, userId });
+      return refused();
+    }
   }
   const sets = [];
   const args = [];
@@ -285,8 +388,13 @@ export async function setBot(env, me, body) {
     sets.push('display_avatar = ?');
     args.push(look.avatar);
   }
-  await env.DB.prepare(`UPDATE identities SET ${sets.join(', ')} ${where}`)
-    .bind(...args, source, tenant, userId).run();
+  // The app may have been found to be it since it was read above: that stays.
+  const { meta: wrote } = await env.DB.prepare(`UPDATE identities SET ${sets.join(', ')} ${where}
+    ${body.ours !== undefined ? 'AND ours_by IS NOT ?' : ''}`)
+    .bind(...args, source, tenant, userId, ...(body.ours !== undefined ? [BY_APP] : [])).run();
+  if (body.ours !== undefined && !wrote.changes) {
+    return refused();
+  }
   const row = await env.DB.prepare(`${SELECT} AND i.source = ? AND i.tenant = ? AND i.user_id = ?`)
     .bind(source, tenant, userId).first();
   const [at] = await whereFrom(env, [row]);

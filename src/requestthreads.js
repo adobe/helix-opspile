@@ -1048,6 +1048,10 @@ const botKind = {
   id: (b) => b.key,
   /** Who of Adobe wrote in the threads it posted in (its latest messages are the request's). */
   async evidence(env, b) {
+    if (b.own) {
+      // Nobody is asked whose it is.
+      return { sections: [], people: [] };
+    }
     const threads = byThread(await postedBy(env, [b.key])).map((x) => x.thread.thread);
     return { sections: [], people: await whoCouldKnow(env, threads) };
   },
@@ -1065,8 +1069,16 @@ const botKind = {
       `- ${code(b.id)}`,
       b.alerts ? '- Only posts alerts: the threads it starts are alerts' : '',
     ].filter(Boolean).join('\n');
-    const said = b.ours === null ? null
-      : `**${b.ours ? 'Adobe\'s' : 'External'}**, said ${md(b.oursBy || 'an admin')}`;
+    let said = null;
+    if (b.own) {
+      said = '**Adobe\'s**: opspile\'s own account';
+    } else if (b.ours !== null) {
+      said = `**${b.ours ? 'Adobe\'s' : 'External'}**, said ${md(b.oursBy || 'an admin')}`;
+    }
+    const platform = PLATFORM[b.source] || b.source;
+    const asks = b.own
+      ? `opspile's own account on ${platform}: what the agents post, and what people post as the app, comes from it. It is Adobe's, so nobody is asked whose it is.`
+      : `A ${platform} bot. Whose is it, Adobe's or external? Bots have no mail address, which is how the inbox tells Adobe people from customers, so the admin team says it.`;
     const ours = (value) => ({
       id: value ? 'ours' : 'external',
       label: value ? 'Adobe\'s' : 'External',
@@ -1079,18 +1091,19 @@ const botKind = {
     });
     return {
       title: name,
-      question: `Whose bot is ${name}, ${PLATFORM[b.source] || b.source}'s ${code(b.id)}: Adobe's or external?`,
+      question: b.own ? `${name} is opspile's own account on ${platform}.`
+        : `Whose bot is ${name}, ${platform}'s ${code(b.id)}: Adobe's or external?`,
       open,
-      status: open ? 'waiting' : ({ true: 'adobe', false: 'external' })[b.ours] || 'mentioned',
+      status: (open && 'waiting') || (b.own && 'own')
+        || ({ true: 'adobe', false: 'external' })[b.ours] || 'mentioned',
       askedAt: null,
       askedBy: null,
-      body: `A ${PLATFORM[b.source] || b.source} bot. Whose is it, Adobe's or external? Bots have no mail address, which is how the inbox tells Adobe people from customers, so the admin team says it.\n\n${facts}${recent ? `\n\nIts latest messages:\n\n${recent}` : ''}`,
+      body: `${asks}\n\n${facts}${recent ? `\n\nIts latest messages:\n\n${recent}` : ''}`,
       decidedAt: b.oursAt,
       decidedBy: b.oursBy ? { email: b.oursBy } : null,
       decision: said,
       actions: [
-        ours(true),
-        ours(false),
+        ...(b.own ? [] : [ours(true), ours(false)]),
         {
           id: 'alerts',
           label: b.alerts ? 'Posts more than alerts' : 'Only posts alerts',

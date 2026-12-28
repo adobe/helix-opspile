@@ -566,7 +566,7 @@ async function fetchDiscordUser(env, guild, userId, fallbackName) {
  * `{ kind, name, org, staff }` for the frontmatter. Staff are people marked as staff in
  * D1, or whose mail domain is one of STAFF_DOMAINS, the accounts that are staff by themselves
  * (`identities.staff`: a Discord staff role, a host tenant's admin account on Teams), and the
- * bots an admin said are Adobe's
+ * bots an admin said are Adobe's, or that are the opspile app's own accounts (src/ourbots.js)
  * (`ours`: a bot has no mail address); the org of everyone else is their mail domain (on
  * Teams everyone is a guest, so the tenant says nothing). A bot's name is the one an admin gave
  * it (`display_name`, the admin page's Bots), else its platform's.
@@ -752,6 +752,7 @@ export async function getIdentity(env, ref, now = Date.now()) {
     person_name: person ? person.name : null,
     // An admin's say (the admin page's Bots), which looking the account up again leaves alone.
     ours: (row && row.ours) ?? null,
+    ours_by: (row && row.ours_by) ?? null,
     display_name: (row && row.display_name) ?? null,
     display_avatar: (row && row.display_avatar) ?? null,
     linked_at: (row && row.linked_at) ?? null,
@@ -771,18 +772,18 @@ export async function getIdentity(env, ref, now = Date.now()) {
 }
 
 /**
- * A bot that posts without a user account (a Slack bot's bot id, a Teams app's), as
- * `identities` keeps it: `{ kind, name, email, staff, ours, display_name, avatar }`. Its row
- * is written the first time it posts, if nothing wrote it before (`recordBots`, a Slack
- * `bots.info`), so the admin page lists it and an admin can say it is Adobe's, and name it. The
- * platform is not asked: the picture is the one the message came with (a Slack `bot_profile`'s
- * icon), kept when the row has none.
+ * A bot that posts without a user account (a Slack bot's bot id, a Teams app's), as `identities`
+ * keeps it: `{ kind, name, email, staff, ours, ours_by, display_name, avatar }`. Its row is
+ * written the first time it posts, if nothing wrote it before (`recordBots`, a Slack `bots.info`),
+ * so the admin page lists it and an admin can say it is Adobe's, and name it (the opspile app's
+ * own is Adobe's by itself: `claimOwn`, src/ourbots.js). The platform is not asked: the picture is
+ * the one the message came with (a Slack `bot_profile`'s icon), kept when the row has none.
  */
 export async function botIdentity(env, {
   source, tenant, botId, name, avatar,
 }, now = Date.now()) {
-  const row = await env.DB.prepare(`SELECT kind, name, email, staff, ours, display_name, avatar
-    FROM identities WHERE source = ? AND tenant = ? AND user_id = ?`)
+  const row = await env.DB.prepare(`SELECT kind, name, email, staff, ours, ours_by, display_name,
+      avatar FROM identities WHERE source = ? AND tenant = ? AND user_id = ?`)
     .bind(source, tenant, botId).first();
   if (row) {
     if (avatar && !row.avatar) {
@@ -801,6 +802,7 @@ export async function botIdentity(env, {
     email: null,
     staff: null,
     ours: null,
+    ours_by: null,
     display_name: null,
     avatar: avatar || null,
   };
