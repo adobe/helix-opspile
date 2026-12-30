@@ -17,7 +17,7 @@ import { bearerPerson, challenge } from './oauth.js';
 import { isAdmin } from './roles.js';
 import { mayUse, TOOLS, toolList } from './mcp-tools.js';
 import { SCRIPT_TOOL_NAMES } from './scripttools.js';
-import { batchedDatabase } from './d1batch.js';
+import { batchedDatabase, BUSY_RETRY_AFTER, overloaded } from './d1batch.js';
 
 /**
  * `/mcp`: a Model Context Protocol server over Streamable HTTP, protocol 2026-07-28
@@ -62,9 +62,9 @@ function rpc(status, body, headers = {}) {
     headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers },
   });
 }
-const failure = (status, id, code, message, data) => rpc(status, {
+const failure = (status, id, code, message, data, headers) => rpc(status, {
   jsonrpc: '2.0', ...(id === undefined ? {} : { id }), error: { code, message, ...(data ? { data } : {}) },
-});
+}, headers);
 
 /** `Mcp-Name` and `Mcp-Param-*` may carry `=?base64?…?=` for values that are not plain ASCII. */
 export function headerValue(raw) {
@@ -219,12 +219,7 @@ async function dispatch(env, me, msg, ctx) {
   }
 }
 
-/**
- * Serves `/mcp`. `viewer` can be injected by tests; in the Worker it comes from Access. The
- * reads a tool asks D1 for at once go as one batch (src/d1batch.js), as for `/api/*`.
- */
-export async function mcp(request, raw, { viewer: injected } = {}) {
-  const env = raw && raw.DB ? { ...raw, DB: batchedDatabase(raw.DB) } : raw;
+async function serve(request, env, injected) {
   if (!allowedOrigin(request, env)) {
     return failure(403, undefined, ERR.invalidRequest, 'Origin not allowed');
   }
@@ -292,4 +287,35 @@ export async function mcp(request, raw, { viewer: injected } = {}) {
     ? { resultType: 'complete', ...out.result, _meta: { [`${META}serverInfo`]: SERVER } }
     : out.result;
   return rpc(200, { jsonrpc: '2.0', id: msg.id, result });
+}
+
+/**
+ * Serves `/mcp`. `viewer` can be injected by tests; in the Worker it comes from Access. The
+ * reads a tool asks D1 for at once go as one batch (src/d1batch.js), as for `/api/*`.
+ *
+ * When D1 turns the look at who is asking away because it is overloaded, the answer is a 503 with
+ * `Retry-After`, as for `/api/*`: nothing ran yet, so the client may send the request again,
+ * whatever it asks. A tool that fails on it says so in its result (`call`), and is no 503: it may
+ * have written, and a client that repeats a 503 by itself would write twice.
+ */
+export async function mcp(request, raw, { viewer: injected } = {}) {
+  const env = raw && raw.DB ? { ...raw, DB: batchedDatabase(raw.DB) } : raw;
+  try {
+    return await serve(request, env, injected);
+  } catch (e) {
+    if (!overloaded(e)) {
+      throw e;
+    }
+    console.log(JSON.stringify({ level: 'warn', route: 'mcp', overloaded: true }));
+    // Who asks is looked up before the body is read: its id, so that the client knows which failed.
+    const { id } = await request.json().catch(() => null) || {};
+    return failure(
+      503,
+      ['string', 'number'].includes(typeof id) ? id : undefined,
+      ERR.internal,
+      'The inbox is busy: try again in a moment.',
+      { busy: true },
+      { 'retry-after': String(BUSY_RETRY_AFTER) },
+    );
+  }
 }

@@ -209,6 +209,50 @@ describe('mcp transport (2026-07-28)', () => {
     assert.equal(anon.status, 401);
     assert.match(anon.headers.get('www-authenticate'), /^Bearer resource_metadata="https:\/\/inbox\.example\/\.well-known\/oauth-protected-resource"$/);
   });
+
+  describe('when D1 fails', () => {
+    const headers = { authorization: 'Bearer some-token' };
+    /** An env whose D1 fails every statement that matches `pattern` with `message`. */
+    const failing = (pattern, message) => {
+      const e = env();
+      const { prepare } = e.DB;
+      const fail = async () => {
+        throw new Error(message);
+      };
+      e.DB.prepare = (sql) => {
+        const bad = { first: fail, all: fail, run: fail };
+        return pattern.test(sql) ? { ...bad, bind: () => bad } : prepare(sql);
+      };
+      return e;
+    };
+    const BUSY = 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.';
+
+    it('answers an overloaded D1 with a 503 to retry, a JSON-RPC error of the request', async () => {
+      const res = await mcp(req('tools/list', {}, { headers, id: 7 }), failing(/oauth_tokens/, BUSY));
+      assert.equal(res.status, 503);
+      assert.equal(res.headers.get('retry-after'), '2');
+      const body = await res.json();
+      assert.deepEqual([body.jsonrpc, body.id, body.error.code], ['2.0', 7, -32603]);
+      assert.deepEqual(body.error.data, { busy: true });
+    });
+
+    it('leaves every other error of D1 a 500, the Worker\'s', async () => {
+      const e = failing(/oauth_tokens/, 'D1_ERROR: no such column: nope');
+      await assert.rejects(mcp(req('tools/list', {}, { headers }), e), /no such column/);
+    });
+
+    it('answers a tool that fails on it in its result: it may have written, and is not to repeat', async (t) => {
+      t.mock.method(console, 'error', () => {});
+      const e = failing(/INSERT INTO drafts/, BUSY);
+      const res = await mcp(req('tools/call', {
+        name: 'post_draft', arguments: { thread: SLACK, text: 'Hello' },
+      }), e, { viewer: ME });
+      assert.equal(res.status, 200);
+      const { result } = await res.json();
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, /^post_draft failed on the server/);
+    });
+  });
 });
 
 describe('mcp transport (2025 clients)', () => {

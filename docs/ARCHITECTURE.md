@@ -4704,8 +4704,11 @@ on the team's or the customer's page (**Thread agents**), and their team's defau
 the Agents SDK's `PiHarness`: the transcript, tool calls and retries live in the object's
 SQLite, so a run survives evictions and deploys, and a model request that fails is retried. So is
 a read of D1 that D1 turned away as overloaded (a few seconds at a time), once, 0.5–1.5 s later, as
-for `/api/*` and `/mcp`, so that a tool does not fail on it; a write is not asked again, and the
-agent's queries go to D1 one by one, as they are asked (src/agent/agentenv.js, src/d1batch.js).
+for `/api/*` and `/mcp`, so that a tool does not fail on it; a write is not asked again (a request
+to `/api/*`, `/mcp` or the OAuth endpoints that fails on it all the same is a 503 with
+`Retry-After`, and a tool of `/mcp` that does says so in its result, as it may have written), and
+the agent's queries go to D1 one by one, as they are asked (src/agent/agentenv.js,
+src/d1batch.js).
 Prompt caching asks for the one-hour TTL (`cacheRetention: 'long'`). Turns are often minutes
 apart, past pi's five-minute default, and Bedrock bills a later hit inside the hour as a read.
 But every write costs 2× the input price for an hour against 1.25× for five minutes, so whether

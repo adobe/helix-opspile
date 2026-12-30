@@ -267,6 +267,115 @@ describe('oauth for mcp clients', () => {
 });
 
 /* eslint-disable no-await-in-loop -- one after another: each sees what the one before it left */
+describe('oauth while D1 is overloaded', () => {
+  const BUSY = 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.';
+  const CALLBACK = 'https://agent.example/callback';
+  /** Makes D1 fail all it is asked with `message`, until the function returned is called. */
+  const failing = (e, message = BUSY) => {
+    const { prepare, batch } = e.DB;
+    const fail = async () => {
+      throw new Error(message);
+    };
+    const stmt = { first: fail, all: fail, run: fail };
+    Object.assign(e.DB, { prepare: () => ({ ...stmt, bind: () => stmt }), batch: fail });
+    return () => Object.assign(e.DB, { prepare, batch });
+  };
+  const refresh = (e, client, token) => call(e, '/oauth/token', {
+    method: 'POST',
+    body: form({ grant_type: 'refresh_token', client_id: client, refresh_token: token }),
+  });
+  /** A client signed in: its id and tokens. */
+  async function signedInClient(e) {
+    const client = await registered(e);
+    const { res } = await approve(e, client);
+    const code = new URL(res.headers.get('location')).searchParams.get('code');
+    const tokens = await (await call(e, '/oauth/token', {
+      method: 'POST',
+      body: form({
+        grant_type: 'authorization_code', client_id: client, code, redirect_uri: CALLBACK, code_verifier: VERIFIER,
+      }),
+    })).json();
+    return { client, tokens };
+  }
+
+  it('answers what a client calls with a 503 to retry, an OAuth error with CORS', async () => {
+    const e = { ...env(), DEVICE_LIMIT: { limit: async () => ({ success: true }) } };
+    const { client, tokens } = await signedInClient(e);
+    failing(e);
+    const all = [
+      await refresh(e, client, tokens.refresh_token),
+      await call(e, '/oauth/revoke', { method: 'POST', body: form({ token: tokens.refresh_token }) }),
+      await call(e, '/oauth/device_authorization', { method: 'POST', body: form({ client_id: client }) }),
+      await call(e, '/oauth/register', { method: 'POST', body: JSON.stringify({ redirect_uris: [CALLBACK] }) }),
+    ];
+    for (const res of all) {
+      assert.equal(res.status, 503);
+      assert.equal(res.headers.get('retry-after'), '2');
+      assert.equal(res.headers.get('access-control-allow-origin'), '*');
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal((await res.json()).error, 'temporarily_unavailable');
+    }
+  });
+
+  it('answers the pages with a 503 too, and the form sent again still approves', async () => {
+    const e = env();
+    const client = await registered(e);
+    const q = form({
+      client_id: client, redirect_uri: CALLBACK, response_type: 'code', code_challenge: CHALLENGE, code_challenge_method: 'S256',
+    });
+    const start = await call(e, `/oauth/authorize?${q}`);
+    const consent = new URL(start.headers.get('location')).pathname;
+    const html = await (await call(e, consent, {}, { who: ada(e) })).text();
+    const fields = Object.fromEntries([...html.matchAll(/name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+    const answer = () => call(e, '/api/oauth/authorize', {
+      method: 'POST', headers: { origin: ORIGIN }, body: form({ ...fields, decision: 'approve' }),
+    }, { who: async () => ({ id: 1, name: 'Ada' }) });
+    const heal = failing(e);
+    for (const res of [await call(e, `/oauth/authorize?${q}`), await call(e, consent), await answer()]) {
+      assert.equal(res.status, 503);
+      assert.equal(res.headers.get('retry-after'), '2');
+      assert.equal(res.headers.get('access-control-allow-origin'), null);
+    }
+    heal();
+    assert.equal((await answer()).status, 302);
+  });
+
+  it('leaves a refresh token turned away good for the next try, once', async () => {
+    const e = env();
+    const { client, tokens } = await signedInClient(e);
+    const before = e.DB.rows('SELECT hash FROM oauth_tokens ORDER BY hash');
+    // The client is found, and D1 turns the redemption away: at once, or in the middle of the
+    // batch, which is one transaction.
+    const { batch } = e.DB;
+    const half = (statements) => batch([statements[0], {
+      execute() {
+        throw new Error(BUSY);
+      },
+    }]);
+    const whole = async () => {
+      throw new Error(BUSY);
+    };
+    for (const turned of [whole, half]) {
+      e.DB.batch = turned;
+      assert.equal((await refresh(e, client, tokens.refresh_token)).status, 503);
+      assert.deepEqual(e.DB.rows('SELECT hash FROM oauth_tokens ORDER BY hash'), before);
+    }
+    e.DB.batch = batch;
+    const again = await refresh(e, client, tokens.refresh_token);
+    assert.equal(again.status, 200);
+    const next = await again.json();
+    assert.equal((await refresh(e, client, tokens.refresh_token)).status, 400);
+    assert.equal((await refresh(e, client, next.refresh_token)).status, 200);
+  });
+
+  it('leaves every other error of D1 a 500, the Worker\'s', async () => {
+    const e = env();
+    const { client, tokens } = await signedInClient(e);
+    failing(e, 'D1_ERROR: no such column: nope');
+    await assert.rejects(refresh(e, client, tokens.refresh_token), /no such column/);
+  });
+});
+
 describe('the device flow, for clients without a browser', () => {
   const MIN = 60 * 1000;
   const PAGE = '/api/oauth/device';

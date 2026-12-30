@@ -37,7 +37,8 @@
  */
 
 import { ACCESS_TTL, CONNECTED_AGENTS, placeOf } from './connectedagents.js';
-import { json } from './http.js';
+import { BUSY_RETRY_AFTER, overloaded } from './d1batch.js';
+import { json, text } from './http.js';
 import { assemble, spectrumColor } from './pagecore.js';
 
 const CODE_TTL = 5 * 60;
@@ -803,18 +804,14 @@ export async function bearerPerson(request, env, now = Date.now()) {
 /** The `WWW-Authenticate` challenge for `/mcp`. */
 export const challenge = (request, env) => `Bearer resource_metadata="${originOf(request, env)}/.well-known/oauth-protected-resource"`;
 
-/**
- * Routes the OAuth endpoints; null for any other path.
- *
- * @param {(request: Request) => Promise<object|null>} who the signed-in person (Access)
- * @param {string} head the consent page's head (`consentHead`)
- */
-export async function oauth(request, env, url, { now = Date.now(), who, head } = {}) {
+/** The endpoints a client calls itself, from a browser too (`cors`); the others are pages. */
+const PUBLIC_PATHS = ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp',
+  '/.well-known/oauth-authorization-server', '/oauth/register', '/oauth/token', '/oauth/revoke',
+  '/oauth/device_authorization'];
+
+async function route(request, env, url, { now = Date.now(), who, head } = {}) {
   const { pathname } = url;
-  const publicPaths = ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp',
-    '/.well-known/oauth-authorization-server', '/oauth/register', '/oauth/token', '/oauth/revoke',
-    '/oauth/device_authorization'];
-  if (publicPaths.includes(pathname) && request.method === 'OPTIONS') {
+  if (PUBLIC_PATHS.includes(pathname) && request.method === 'OPTIONS') {
     return cors(new Response(null, { status: 204 }));
   }
   if (pathname.startsWith('/.well-known/oauth-protected-resource')) {
@@ -864,6 +861,38 @@ export async function oauth(request, env, url, { now = Date.now(), who, head } =
     return authorize(request, env, url, now, who, head);
   }
   return null;
+}
+
+/**
+ * Routes the OAuth endpoints; null for any other path.
+ *
+ * When D1 turns a request away because it is overloaded, the answer is a 503 with `Retry-After`,
+ * as for `/api/*`, and nothing the client showed is used up: each write here is one statement or
+ * one batch (`redeem`), which D1 did not run. So the refresh token, code or form it sent works
+ * when it sends it again; nothing here does that for it.
+ *
+ * @param {(request: Request) => Promise<object|null>} who the signed-in person (Access)
+ * @param {string} head the consent page's head (`consentHead`)
+ */
+export async function oauth(request, env, url, options = {}) {
+  try {
+    return await route(request, env, url, options);
+  } catch (e) {
+    if (!overloaded(e)) {
+      throw e;
+    }
+    // Not the consent page's whole path: it has the client's request in it.
+    const path = url.pathname.startsWith(CONSENT) ? CONSENT : url.pathname;
+    console.log(JSON.stringify({
+      level: 'warn', route: 'oauth', path, overloaded: true,
+    }));
+    const busy = 'The inbox is busy: try again in a moment.';
+    const res = PUBLIC_PATHS.includes(url.pathname)
+      ? cors(oauthError('temporarily_unavailable', busy, 503)) : text(`${busy}\n`, 503);
+    res.headers.set('cache-control', 'no-store');
+    res.headers.set('retry-after', String(BUSY_RETRY_AFTER));
+    return res;
+  }
 }
 
 /**

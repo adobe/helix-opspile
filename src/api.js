@@ -105,7 +105,7 @@ import { Timing, withTiming } from './timing.js';
 import {
   bookmarkOf, constraintFor, sessionDatabase, withBookmark,
 } from './d1session.js';
-import { batchedDatabase, overloaded } from './d1batch.js';
+import { batchedDatabase, BUSY_RETRY_AFTER, overloaded } from './d1batch.js';
 import { statsFor } from './klickhaus.js';
 import {
   saysNothing, TECH_MIN, topicList, vocab,
@@ -2434,9 +2434,6 @@ async function route(request, env, url, {
   }
   return json({ error: 'not found' }, 404);
 }
-
-/** The seconds a 503 for an overloaded D1 asks a client to wait (`Retry-After`). */
-export const BUSY_RETRY_AFTER = 2;
 
 /**
  * Routes `/api/*`. Returns null for paths it does not own. Every answer says where its time
