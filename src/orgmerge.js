@@ -90,6 +90,39 @@ async function rows(env, sql, ...args) {
 // ---- what is known of each org ---------------------------------------------------------------
 
 /**
+ * Who posts in each org's threads, by mail domain, of every org (the unassigned channels' too):
+ * `[{ org, domain, n, threads, people, first, last }]`, `n` the threads of each of its people added
+ * up, `first` and `last` their first and last post. Without free mail, tenant and staff domains
+ * (`orgDomain`). The one scan of every message for both that need it: the usual mail domains
+ * (`mailDomains`) and the partners' evidence (src/orgpartners.js, `facts`' `posted`). Not from
+ * `domain_counts` (src/partners.js), which counts other people (no guest marked as staff), leaves
+ * out vendors' and Adobe's own orgs, and has a thread under the org it was in up to an hour ago.
+ */
+async function postedDomains(env) {
+  const list = await rows(env, `SELECT t.org, LOWER(SUBSTR(i.email, INSTR(i.email, '@') + 1)) AS domain,
+      COUNT(DISTINCT m.thread || ' ' || m.author_key) AS n,
+      COUNT(DISTINCT m.thread) AS threads, COUNT(DISTINCT m.author_key) AS people,
+      MIN(m.at) AS first, MAX(m.at) AS last
+    FROM messages m JOIN threads t ON t.thread = m.thread
+    JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +m.author_key
+    WHERE m.staff = 0 AND m.deleted = 0 AND m.counted = 1 AND i.email LIKE '%_@_%'
+    GROUP BY t.org, domain`);
+  return list.filter((r) => orgDomain(env, r.domain));
+}
+
+/** The mail domains of `list` (`[{ org, domain, n }]`) by org, the most of `n` first. */
+function domainsByOrg(list) {
+  const by = new Map();
+  for (const r of [...list].sort((x, y) => y.n - x.n || (x.domain < y.domain ? -1 : 1))) {
+    if (!by.has(r.org)) {
+      by.set(r.org, []);
+    }
+    by.get(r.org).push(r.domain);
+  }
+  return by;
+}
+
+/**
  * The mail domains of the people outside Adobe who post in an org's threads (all orgs', `slug`'s,
  * or those of a list of slugs), most people first: `Map<org, [domain]>`. Free mail and tenant
  * domains are left out; the first is the org's usual mail domain, whose favicon it has without an
@@ -100,34 +133,21 @@ async function rows(env, sql, ...args) {
  * all the messages there are, some 200,000 rows a time.
  */
 export async function mailDomains(env, slug = null) {
+  if (!slug) {
+    return domainsByOrg(await postedDomains(env));
+  }
   const only = Array.isArray(slug) ? [...new Set(slug.filter(Boolean))] : null;
   if (only && !only.length) {
     return new Map();
   }
-  const where = only ? 'AND t.org IN (SELECT value FROM json_each(?1))' : 'AND t.org = ?1';
-  let args = [];
-  if (only) {
-    args = [JSON.stringify(only)];
-  } else if (slug) {
-    args = [slug];
-  }
   const list = await rows(env, `SELECT t.org, LOWER(SUBSTR(i.email, INSTR(i.email, '@') + 1)) AS domain,
       COUNT(DISTINCT m.thread || ' ' || m.author_key) AS n
-    FROM ${slug ? 'threads t JOIN messages m ON m.thread = t.thread' : 'messages m JOIN threads t ON t.thread = m.thread'}
+    FROM threads t JOIN messages m ON m.thread = t.thread
     JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +m.author_key
     WHERE m.staff = 0 AND m.deleted = 0 AND m.counted = 1 AND i.email LIKE '%_@_%'
-      ${slug ? where : ''}
-    GROUP BY t.org, domain ORDER BY t.org, n DESC, domain`, ...args);
-  const by = new Map();
-  for (const r of list) {
-    if (orgDomain(env, r.domain)) {
-      if (!by.has(r.org)) {
-        by.set(r.org, []);
-      }
-      by.get(r.org).push(r.domain);
-    }
-  }
-  return by;
+      ${only ? 'AND t.org IN (SELECT value FROM json_each(?1))' : 'AND t.org = ?1'}
+    GROUP BY t.org, domain`, only ? JSON.stringify(only) : slug);
+  return domainsByOrg(list.filter((r) => orgDomain(env, r.domain)));
 }
 
 /** The merged orgs: `[{ slug, into, name, type, icon, merged_by, merged_at }]`. */
@@ -137,58 +157,98 @@ export async function listMerges(env) {
 }
 
 /**
- * Who is in each org's channels, among the people outside Adobe in the channels of a few orgs
- * only (`MAX_SPREAD`): how many each org has (`size`), and how many of them two orgs share
- * (`shared`, by `pairKey`). A person is their mail address, else their platform account.
+ * The channels each org has threads in, how many and the latest activity in them: `[{ source,
+ * tenant, channel_id, org, threads, latest }]`, most threads first. The one scan of every thread:
+ * which orgs have threads, how many each, which channels are whose and who is in them are all
+ * worked out from it. NOT INDEXED: by an index in the order of its groups, it looks each thread up.
  */
-async function memberOverlap(env) {
-  const om = `WITH co AS (SELECT DISTINCT source, tenant, channel_id, org FROM threads WHERE org != ?2),
-    om AS (SELECT DISTINCT co.org,
-        COALESCE(LOWER(m.email), m.source || ':' || m.tenant || ':' || m.user_id) AS who
-      FROM channel_members m JOIN co ON co.source = m.source AND co.tenant = m.tenant
-        AND co.channel_id = m.channel_id
-      WHERE m.email IS NULL OR LOWER(SUBSTR(m.email, INSTR(m.email, '@') + 1))
-        NOT IN (SELECT value FROM json_each(?1))),
-    own AS (SELECT who FROM om GROUP BY who HAVING COUNT(*) <= ${MAX_SPREAD})`;
-  const staff = JSON.stringify(domainList(env.STAFF_DOMAINS));
-  const [sizes, pairs] = await Promise.all([
-    rows(env, `${om} SELECT org, COUNT(*) AS n FROM om WHERE who IN (SELECT who FROM own)
-      GROUP BY org`, staff, UNASSIGNED),
-    rows(env, `${om} SELECT a.org AS a, b.org AS b, COUNT(*) AS n FROM om a
-      JOIN om b ON b.who = a.who AND a.org < b.org
-      WHERE a.who IN (SELECT who FROM own) GROUP BY a.org, b.org`, staff, UNASSIGNED),
-  ]);
-  return {
-    size: new Map(sizes.map((r) => [r.org, r.n])),
-    shared: new Map(pairs.map((r) => [pairKey(r.a, r.b), r.n])),
-  };
+async function threadPlaces(env) {
+  return rows(env, `SELECT source, tenant, channel_id, org, COUNT(*) AS threads,
+      MAX(COALESCE(last_at, any_at)) AS latest
+    FROM threads NOT INDEXED GROUP BY source, tenant, channel_id, org
+    ORDER BY threads DESC, source, tenant, channel_id, org`);
+}
+
+/**
+ * Who is in each org's channels (`places`, `threadPlaces`'), in one read of `channel_members`:
+ *
+ * - `domains`: how many people of each mail domain (`Map<org, Map<domain, people>>`), Adobe's too;
+ * - `members`: among the people outside Adobe in the channels of a few orgs only (`MAX_SPREAD`),
+ *   how many each org has (`size`), and how many of them two orgs share (`shared`, by `pairKey`).
+ *   A person is their mail address, else their platform account.
+ */
+async function channelPeople(env, places) {
+  const list = await rows(
+    env,
+    `WITH co AS MATERIALIZED (SELECT value ->> 0 AS source, value ->> 1 AS tenant,
+        value ->> 2 AS channel_id, value ->> 3 AS org FROM json_each(?1)),
+      om AS MATERIALIZED (SELECT DISTINCT co.org, LOWER(m.email) AS email,
+          COALESCE(LOWER(m.email), m.source || ':' || m.tenant || ':' || m.user_id) AS who
+        FROM co CROSS JOIN channel_members m ON m.source = co.source AND m.tenant = co.tenant
+          AND m.channel_id = co.channel_id),
+      theirs AS MATERIALIZED (SELECT org, who FROM om WHERE email IS NULL
+        OR SUBSTR(email, INSTR(email, '@') + 1) NOT IN (SELECT value FROM json_each(?2))),
+      own AS MATERIALIZED (SELECT who FROM theirs GROUP BY who HAVING COUNT(*) <= ${MAX_SPREAD}),
+      few AS MATERIALIZED (SELECT org, who FROM theirs WHERE who IN (SELECT who FROM own))
+    SELECT 'domain' AS what, org AS a, SUBSTR(email, INSTR(email, '@') + 1) AS b, COUNT(*) AS n
+      FROM om WHERE email LIKE '%_@_%' GROUP BY 2, 3
+    UNION ALL SELECT 'size', org, NULL, COUNT(*) FROM few GROUP BY org
+    UNION ALL SELECT 'shared', x.org, y.org, COUNT(*) FROM few x JOIN few y ON y.who = x.who
+      AND x.org < y.org GROUP BY x.org, y.org
+    ORDER BY 1, 2, 3`,
+    JSON.stringify(places.filter((p) => p.org !== UNASSIGNED)
+      .map((p) => [p.source, p.tenant, p.channel_id, p.org])),
+    JSON.stringify(domainList(env.STAFF_DOMAINS)),
+  );
+  const domains = new Map();
+  const members = { size: new Map(), shared: new Map() };
+  for (const r of list) {
+    if (r.what === 'size') {
+      members.size.set(r.a, r.n);
+    } else if (r.what === 'shared') {
+      members.shared.set(pairKey(r.a, r.b), r.n);
+    } else {
+      if (!domains.has(r.a)) {
+        domains.set(r.a, new Map());
+      }
+      domains.get(r.a).set(r.b, r.n);
+    }
+  }
+  return { domains, members };
 }
 
 const channelText = (c) => platformChannelText(c, c.name || c.channel_id);
 
 /**
  * Every org but the merged ones, with what the duplicate search compares: `{ orgs: Map<slug,
- * { slug, name, type, icon, domains, channels: [...], threads, latest }>, members }`.
+ * { slug, name, type, icon, domains, channels: [...], threads, latest }>, members }`; and, from
+ * the same scans, what the partners' evidence needs of them (src/orgpartners.js `loadEvidence`):
+ * `posted` (`postedDomains`) and `memberDomains` (`channelPeople`'s `domains`).
  */
 async function loadFacts(env) {
-  const [list, counts, channels, domains, members] = await Promise.all([
+  const places = await threadPlaces(env);
+  const slugs = [...new Set(places.map((p) => p.org))];
+  const [list, info, posted, people] = await Promise.all([
     rows(env, `SELECT s.slug, o.name, COALESCE(o.type, 'customer') AS type, o.icon
-      FROM (SELECT slug FROM orgs UNION SELECT DISTINCT org FROM threads
+      FROM (SELECT slug FROM orgs UNION SELECT value FROM json_each(?2)
         UNION SELECT slug FROM knowledge_bases WHERE kind = 'org') s
       LEFT JOIN orgs o ON o.slug = s.slug
-      WHERE s.slug != ?1 AND s.slug NOT IN (SELECT slug FROM org_merges)`, UNASSIGNED),
-    rows(env, `SELECT org, COUNT(*) AS threads, MAX(COALESCE(last_at, any_at)) AS latest
-      FROM threads GROUP BY org`),
-    rows(env, `SELECT c.source, c.tenant, c.channel_id, c.name, c.group_id, c.group_name,
-        c.shared, c.connected, c.topic, t.org, COUNT(*) AS threads
-      FROM threads t JOIN channels c ON c.source = t.source AND c.tenant = t.tenant
-        AND c.channel_id = t.channel_id
-      WHERE c.archived_at IS NULL AND t.org != ?1
-      GROUP BY c.source, c.tenant, c.channel_id, t.org ORDER BY threads DESC`, UNASSIGNED),
-    mailDomains(env),
-    memberOverlap(env),
+      WHERE s.slug != ?1 AND s.slug NOT IN (SELECT slug FROM org_merges)
+      ORDER BY s.slug`, UNASSIGNED, JSON.stringify(slugs)),
+    rows(env, `SELECT source, tenant, channel_id, name, group_id, group_name, shared, connected, topic
+      FROM channels WHERE archived_at IS NULL`),
+    postedDomains(env),
+    channelPeople(env, places),
   ]);
-  const count = new Map(counts.map((r) => [r.org, r]));
+  const domains = domainsByOrg(posted);
+  const count = new Map();
+  for (const p of places) {
+    const was = count.get(p.org) || { threads: 0, latest: null };
+    count.set(p.org, {
+      threads: was.threads + p.threads,
+      latest: p.latest && (!was.latest || p.latest > was.latest) ? p.latest : was.latest,
+    });
+  }
   const orgs = new Map(list.map((o) => [o.slug, {
     ...o,
     domains: (domains.get(o.slug) || []).slice(0, 3),
@@ -196,6 +256,10 @@ async function loadFacts(env) {
     threads: (count.get(o.slug) || {}).threads || 0,
     latest: (count.get(o.slug) || {}).latest || null,
   }]));
+  const channelKey = (c) => `${c.source}:${c.tenant}:${c.channel_id}`;
+  const infoOf = new Map(info.map((c) => [channelKey(c), c]));
+  const channels = places.filter((p) => infoOf.has(channelKey(p)))
+    .map((p) => ({ ...infoOf.get(channelKey(p)), org: p.org, threads: p.threads }));
   for (const c of channels) {
     const o = orgs.get(c.org);
     if (o) {
@@ -221,7 +285,9 @@ async function loadFacts(env) {
       });
     }
   }
-  return { orgs, members };
+  return {
+    orgs, members: people.members, posted, memberDomains: people.domains,
+  };
 }
 
 const factsKept = isolateCache(FACTS_MS);
@@ -331,7 +397,7 @@ function nameSignal(pa, pb) {
  * Why two orgs may be one, each `{ kind, weight, text }`: names, icons, mail domains, channels in
  * the same place, people in both. `places` counts the orgs with a channel in each place,
  * `domains` the orgs whose people write from each mail domain, and `members` is
- * `memberOverlap`'s.
+ * `channelPeople`'s.
  */
 export function signalsOf(a, b, { places = new Map(), domains = new Map(), members = null } = {}) {
   const pa = prep(a);

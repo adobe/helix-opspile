@@ -16,6 +16,7 @@ import { describe, it } from 'node:test';
 import {
   CRON, D1_MS, due, HEAVY_WAIT_MS, inTurn, PERIOD_MS, SCHEDULE, SLOTS, slotOf, TICK_MS,
 } from '../src/schedule.js';
+import { overloadWatch, WINDOW_MS } from '../src/d1pace.js';
 import { RUN_MS } from '../src/topicconfirm.js';
 
 const DAY = Date.parse('2026-12-14T00:00:00.000Z');
@@ -131,7 +132,13 @@ describe('the cron schedule', () => {
       assert.deepEqual(light.filter((j) => SCHEDULE.find((x) => x.job === j).heavy), []);
       assert.ok(heavy.length <= 6);
       // The last of them starts within the tick, however long the ones before it take.
-      assert.ok((heavy.length - 1) * HEAVY_WAIT_MS < TICK_MS);
+      // and D1's window waited for before each.
+      assert.ok((heavy.length - 1) * (HEAVY_WAIT_MS + WINDOW_MS) < TICK_MS);
+      // The partner pairs run last, their spread scans (test/partnerscans.test.js: 80 s at most)
+      // done before the next tick too.
+      const at = heavy.indexOf('partners');
+      assert.ok(at === -1 || at === heavy.length - 1);
+      assert.ok(at === -1 || at * (HEAVY_WAIT_MS + WINDOW_MS) + 80000 <= TICK_MS);
     }
   });
 
@@ -205,6 +212,67 @@ describe('jobs in turn', () => {
     };
     await inTurn([hung, next], { waitMs: 10 });
     assert.deepEqual(log, ['start hung', 'start next', 'end hung']);
+  });
+
+  describe('after D1 turned a query away as overloaded', () => {
+    const BUSY = 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.';
+    /** A D1 on a clock of its own that fails its queries with what `errors` says, in turn. */
+    const world = (errors) => {
+      let now = 0;
+      const log = [];
+      const watch = overloadWatch({
+        prepare: () => ({
+          all: async () => {
+            now += 1000;
+            const e = errors.shift();
+            if (e) {
+              throw new Error(e);
+            }
+            return { results: [] };
+          },
+        }),
+      }, { clock: () => now });
+      // As the cron's jobs do: it catches its own error, and answers nothing of it.
+      const job = (name, after = 0) => async () => {
+        log.push([name, now]);
+        await watch.db.prepare('SELECT 1').all().catch(() => {});
+        now += after;
+      };
+      const pause = async (ms) => {
+        now += ms;
+      };
+      return { log, job, options: { left: watch.left, pause } };
+    };
+
+    it('starts the next job once the window is over, though the one before caught the error', async () => {
+      const { log, job, options } = world([BUSY]);
+      await inTurn([job('a'), job('b'), job('c')], options);
+      // Turned away at 1 s: b waits until 11 s, and c for nothing.
+      assert.deepEqual(log, [['a', 0], ['b', 1000 + WINDOW_MS], ['c', 2000 + WINDOW_MS]]);
+    });
+
+    it('waits only for what is left of it, and for no other error', async () => {
+      const late = world([BUSY]);
+      await inTurn([late.job('a', 7000), late.job('b')], late.options);
+      assert.deepEqual(late.log, [['a', 0], ['b', 1000 + WINDOW_MS]]);
+      const over = world([BUSY]);
+      await inTurn([over.job('a', 20000), over.job('b')], over.options);
+      assert.deepEqual(over.log, [['a', 0], ['b', 21000]]);
+      const other = world(['D1_ERROR: no such column: nope']);
+      await inTurn([other.job('a'), other.job('b')], other.options);
+      assert.deepEqual(other.log, [['a', 0], ['b', 1000]]);
+    });
+
+    it('waits one window at most before each job, however long D1 stays overloaded', async () => {
+      const { log, job, options } = world([BUSY, BUSY, BUSY]);
+      await inTurn([job('a'), job('b'), job('c')], options);
+      assert.deepEqual(log.map(([, at]) => at), [0, 1000 + WINDOW_MS, 2 * (1000 + WINDOW_MS)]);
+      const waits = [];
+      await inTurn([() => {}, () => {}], {
+        left: () => 5 * WINDOW_MS, pause: async (ms) => waits.push(ms),
+      });
+      assert.deepEqual(waits, [WINDOW_MS, WINDOW_MS]);
+    });
   });
 
   it('goes on past a job that throws', async () => {

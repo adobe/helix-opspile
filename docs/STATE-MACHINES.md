@@ -439,7 +439,9 @@ row, which then stands alone.
 neither; and gone (`org_partners`, migration 0110, src/orgpartners.js). A candidate's row is written
 by a list load or a cron run (`sync`) with its signals and score; Clef's verdict is kept with the
 `fingerprint` of what it was shown, and asked again once that changes, `ASK_PER_LIST` a load or a
-run; one Clef did not give leaves `p` null, for the next. A pair's page (`?pair=`, `onePair`) writes
+run; one Clef did not give leaves `p` null, for the next. A `sync` reads the facts first and the
+rows after them, so the decisions it goes by are never older than what it found (the cron's scans
+take a minute). A pair's page (`?pair=`, `onePair`) writes
 only a candidate's first verdict, of that pair, where it has none, and files no request; where Clef
 gives none, the isolate keeps that for `UNANSWERED_MS` (five minutes) and the pair's pages show "no
 verdict yet" without asking again meanwhile (the next sync asks as ever). Confirmed (`confirmed_at`) and dismissed
@@ -1737,7 +1739,10 @@ seconds into its period, never in the next. What a job assumes of "every twenty 
 lease, a claim, a rate a run) holds as it did, its runs twenty minutes apart; jobs that started
 together now start in different ticks, or, the heavy ones of a tick, one after another (each once
 the one before is done or HEAVY_WAIT_MS after it started): no job relied on another of the same
-run, and every one already ran beside the others in any order.
+run, and every one already ran beside the others in any order. After D1 turned a query of the run
+away as overloaded, whichever job's and whoever caught it (`overloadWatch`, src/d1pace.js), the next
+heavy one starts once that ten-second window is over, waiting so once, so the last still starts
+within its tick.
 
 **Deploy.** pushed → tested → waiting → deploying or skipped → live (CI's `deploy` job,
 .github/workflows/ci.yml; docs/models/DeployOrder.tla). Each push to `main` runs its tests, then
@@ -2831,7 +2836,9 @@ with `D1_READ_REPLICAS` set), so the reads an event sets off see what it is abou
 in `localStorage`, for every tab: bookmarks are hex fields of fixed width, and of two as long the
 greater is the newer, so an older one never replaces it. Anything that is not a bookmark is not
 passed to D1. The queue, the crons and the Durable Objects read and write at the primary, as
-without replication; so does everything when it is off.
+without replication; so does everything when it is off. One cron job reads elsewhere: the partner
+pairs' scans run in a session from the primary's bookmark of when the run began (`scanDatabase`),
+and what the run decides by and writes is the primary's.
 
 **Needs a hand.** idle → loading → ok, or error (`hand.status`, `hand.gen`, `hand.failed`,
 `hand.keys` in `ui/inbox.js`; src/hand.js; [docs/models/HandList.tla](models/HandList.tla)). The
@@ -2899,7 +2906,10 @@ org whose threads' `last_at` is later than `at`), a day old (`QUIET_MS`, under `
 at most `MOST` a run and for `BUDGET_MS`, the rest left for the next. A team no longer in `teams`,
 or an org merged, loses its row. The admin team's partner pairs are one row too (`kind`
 'partners'), written by every `sync` of the list (the cron's, `fresh`, `live`, or a view that found
-it older than `PAIRS_MAX_MS`), and shown under each pair's row as it is now.
+it older than `PAIRS_MAX_MS`, six hours), and shown under each pair's row as it is now. The cron
+looks every twenty minutes and works it out once it is `PAIRS_STALE_MS` old (an hour, by the ticks),
+as of when the run began; a run that failed keeps none and one that was `skipped` does not count, so
+the next tick tries again (`sweepPartners`).
 
 **Teams and Customers read ahead.** not read → in flight → kept → forgotten (`ahead`, `cached`,
 `forget` in `ui/admin.js`). The section a page opens at is asked for first: the team wizard's

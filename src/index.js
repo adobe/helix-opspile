@@ -64,7 +64,7 @@ import { syncFollowRules } from './followrules.js';
 import { ensureSubscription } from './subscription.js';
 import { moved } from './moved.js';
 import { classifyChannels } from './suggest.js';
-import { refreshPartners } from './orgpartners.js';
+import { sweepPartners } from './orgpartners.js';
 import { refreshDomainCounts } from './partners.js';
 import { refreshProfiles } from './profilerefresh.js';
 import { syncGithubRequests } from './githubrequests.js';
@@ -98,6 +98,7 @@ import { pruneExpertEvents } from './expertevents.js';
 import { prunePostKeys } from './postkeys.js';
 import { pruneTranslations } from './translate.js';
 import { due, inTurn } from './schedule.js';
+import { overloadWatch } from './d1pace.js';
 
 /** The pages by what src/address.js `pageOf` says an address is. */
 const PAGES = {
@@ -259,8 +260,9 @@ function cronJobs(controller, env) {
         }
       })
       .catch((e) => console.error(JSON.stringify({ route: 'cron', domainCounts: 'error', error: e.message }))),
-    // Which customers each partner works for: candidates, Clef on a few (src/orgpartners.js).
-    partners: () => refreshPartners(env)
+    // Which customers each partner works for: candidates, Clef on a few (src/orgpartners.js), once
+    // the list kept is an hour old. Its scans of D1 are spread over a minute or so.
+    partners: () => sweepPartners(env, now)
       .then((r) => console.log(JSON.stringify({ route: 'cron', partners: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', partners: 'error', error: e.message }))),
     // The teams' and customers' overviews that are due, counted again and stored for their pages
@@ -568,7 +570,8 @@ const handlers = {
 
   /**
    * Cron, every five minutes: the jobs of the tick (src/schedule.js), what `cronJobs` above says
-   * each one is. The light ones start at once, the heavy ones in turn.
+   * each one is. The light ones start at once, the heavy ones in turn, none while D1 turns
+   * queries away: the jobs catch and log their own errors, so their database is watched for it.
    */
   async scheduled(controller, env, ctx) {
     const { slot, light, heavy } = due(controller);
@@ -576,11 +579,12 @@ const handlers = {
       console.log(JSON.stringify({ route: 'cron', cron: controller.cron, skipped: 'not the schedule' }));
       return;
     }
-    const jobs = cronJobs(controller, env);
+    const d1 = overloadWatch(env.DB);
+    const jobs = cronJobs(controller, { ...env, DB: d1.db });
     for (const name of light) {
       ctx.waitUntil(jobs[name]());
     }
-    ctx.waitUntil(inTurn(heavy.map((name) => jobs[name])));
+    ctx.waitUntil(inTurn(heavy.map((name) => jobs[name]), { left: d1.left }));
   },
 };
 
