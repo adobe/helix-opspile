@@ -55,8 +55,10 @@ async function plans(fn) {
 }
 
 // Identities and messages are the big tables: joined by their composite keys, they must be
-// searched by index (migration 0020), never scanned per row.
-const scans = (ps) => ps.filter((p) => p.plan.some((d) => /^SCAN (identities|messages|i|x)\b/.test(d)));
+// searched by index (migration 0020), never scanned per row. A cold isolate's look for the partner
+// domains reads all of `messages_outside`, which has only the messages it counts.
+const scans = (ps) => ps.filter((p) => p.plan.some((d) => /^SCAN (identities|messages|i|x)\b/.test(d)
+  && d !== 'SCAN messages USING INDEX messages_outside'));
 
 describe('inbox queries', () => {
   const me = { id: 1, name: 'Ada', teams: [{ slug: 'helix', name: 'Helix' }] };

@@ -319,6 +319,15 @@ export async function vectorizeThread(env, key) {
 }
 
 /**
+ * The threads the sweep may want, whatever is bound and however recent: the condition of the index
+ * `threads_behind`, which SQLite uses only for a query that has it as it is there. So the sweep
+ * reads the few threads that are behind, not every thread.
+ */
+const BEHIND = `(kind = 'channel' AND last_at IS NOT NULL AND imported = 0
+      AND (vectorized_through IS NOT any_at OR indexed_through IS NOT any_at)
+    OR kind != 'channel' AND embedded IS NOT NULL)`;
+
+/**
  * Cron: enqueues the channel threads whose vectors (or full-text items) are older than their
  * latest message, the most recently active first, once they have been quiet for a few
  * minutes, and the threads re-filed as an alert or ignored that still have vectors. The first
@@ -330,12 +339,12 @@ export async function sweepVectors(env, now = new Date()) {
   if ((!vectors && !env.SEARCH) || !env.NORMALIZE) {
     return { skipped: 'no CONTENT index' };
   }
-  const { results } = await env.DB.prepare(`SELECT thread FROM threads
-    WHERE (kind = 'channel' AND last_at IS NOT NULL AND any_at < ?1 AND imported = 0
-      AND ((?3 AND (vectorized_through IS NULL OR vectorized_through != any_at))
-        OR (?4 AND (indexed_through IS NULL OR indexed_through != any_at))))
-      OR (?3 AND kind != 'channel' AND embedded IS NOT NULL)
-    ORDER BY any_at DESC LIMIT ?2`)
+  const { results } = await env.DB.prepare(`SELECT thread FROM threads WHERE ${BEHIND}
+      AND ((kind = 'channel' AND last_at IS NOT NULL AND any_at < ?1 AND imported = 0
+        AND ((?3 AND (vectorized_through IS NULL OR vectorized_through != any_at))
+          OR (?4 AND (indexed_through IS NULL OR indexed_through != any_at))))
+        OR (?3 AND kind != 'channel' AND embedded IS NOT NULL))
+    ORDER BY any_at DESC, rowid LIMIT ?2`)
     .bind(
       new Date(now.getTime() - SETTLE_MS).toISOString(),
       SWEEP,

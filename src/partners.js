@@ -277,18 +277,36 @@ export function customerMail(env, rows, icons = []) {
   }));
 }
 
-/** Every org's people's mail domains, partners' and customers', as `derive` reads them. */
-const DOMAIN_ROWS = `SELECT t.org, COALESCE(o.type, 'customer') AS type,
-      o.name, LOWER(SUBSTR(i.email, INSTR(i.email, '@') + 1)) AS domain,
-      COUNT(DISTINCT LOWER(i.email)) AS people, COUNT(DISTINCT m.thread) AS threads
-    FROM messages m JOIN threads t ON t.thread = m.thread
-    JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +m.author_key
-    LEFT JOIN orgs o ON o.slug = t.org
-    WHERE m.staff = 0 AND m.deleted = 0 AND m.counted = 1 AND i.email LIKE '%_@_%'
-      AND COALESCE(i.kind, 'person') = 'person' AND COALESCE(i.staff, 0) = 0
-      AND COALESCE(o.type, 'customer') IN ('customer', 'partner')
-      AND t.org != ?1 AND t.org NOT IN (SELECT slug FROM org_merges)
-    GROUP BY t.org, domain`;
+/**
+ * Every org's people's mail domains, partners' and customers', as `derive` reads them, by org and
+ * domain. From two indexes, not the messages and the threads themselves, which grow with every
+ * alert: who outside Adobe posted, and in which threads (`messages_outside`, whose condition has
+ * `IS`, not `=`), and whose each thread is (`threads_said`, those a person posted in; one it does
+ * not have is looked up). `INDEXED BY`, as SQLite would else read each message and thread by its
+ * key; `+`, as it would else find no identity by its index.
+ */
+const DOMAIN_ROWS = `WITH writers AS MATERIALIZED (
+      SELECT a.author_key AS key, LOWER(i.email) AS email
+      FROM (SELECT DISTINCT author_key FROM messages
+        WHERE staff IS 0 AND deleted IS 0 AND counted IS 1) a
+      CROSS JOIN identities i
+      WHERE i.source || ':' || i.tenant || ':' || i.user_id = +a.author_key
+        AND i.email LIKE '%_@_%' AND COALESCE(i.kind, 'person') = 'person'
+        AND COALESCE(i.staff, 0) = 0),
+    said AS MATERIALIZED (
+      SELECT w.email, m.thread, COALESCE(
+          (SELECT org FROM threads INDEXED BY threads_said
+            WHERE thread = m.thread AND last_at > ''),
+          (SELECT org FROM threads WHERE thread = m.thread)) AS org
+      FROM writers w CROSS JOIN messages m INDEXED BY messages_outside
+      WHERE m.author_key = w.key AND m.staff IS 0 AND m.deleted IS 0 AND m.counted IS 1)
+    SELECT s.org, COALESCE(o.type, 'customer') AS type, o.name,
+      SUBSTR(s.email, INSTR(s.email, '@') + 1) AS domain,
+      COUNT(DISTINCT s.email) AS people, COUNT(DISTINCT s.thread) AS threads
+    FROM said s LEFT JOIN orgs o ON o.slug = s.org
+    WHERE COALESCE(o.type, 'customer') IN ('customer', 'partner')
+      AND s.org != ?1 AND s.org NOT IN (SELECT slug FROM org_merges)
+    GROUP BY s.org, domain ORDER BY s.org, domain`;
 
 /** The regular cron publishes the counts and their age together; a failed batch changes neither. */
 export async function refreshDomainCounts(env, now = Date.now()) {

@@ -26,6 +26,8 @@ import { d1 } from './d1.js';
 
 // Made-up orgs, people and domains only.
 const ENV = { STAFF_DOMAINS: 'staff.example' };
+/** The look for everyone's mail domains (src/partners.js DOMAIN_ROWS). */
+const LOOK = /WITH writers AS/;
 const row = (org, type, domain, people, threads = people, name = null) => ({
   org, type, name, domain, people, threads,
 });
@@ -251,7 +253,7 @@ describe('partnerDomains', () => {
     const prepare = e.DB.prepare.bind(e.DB);
     let scans = 0;
     e.DB.prepare = (sql) => {
-      if (sql.includes('COUNT(DISTINCT m.thread)')) {
+      if (LOOK.test(sql)) {
         scans += 1;
       }
       return prepare(sql);
@@ -317,7 +319,7 @@ describe('partnerDomains', () => {
     let looks = 0;
     const prepare = e.DB.prepare.bind(e.DB);
     e.DB.prepare = (sql) => {
-      looks += /COUNT\(DISTINCT m\.thread\)/.test(sql) ? 1 : 0;
+      looks += LOOK.test(sql) ? 1 : 0;
       return prepare(sql);
     };
     // Each request has a meter of its own, and its D1 wrapped anew (src/index.js).
@@ -334,7 +336,7 @@ describe('partnerDomains', () => {
     let looks = 0;
     const prepare = e.DB.prepare.bind(e.DB);
     e.DB.prepare = (sql) => {
-      looks += /COUNT\(DISTINCT m\.thread\)/.test(sql) ? 1 : 0;
+      looks += LOOK.test(sql) ? 1 : 0;
       return prepare(sql);
     };
     const request = () => new Meter({ ...e, USAGE: { writeDataPoint() {} } }).env({});
@@ -484,7 +486,7 @@ describe('partnerDomains', () => {
       DB: {
         ...e.DB,
         [UNDERLYING]: e.DB, // another request's wrapper of the same binding
-        prepare: (sql) => (/COUNT\(DISTINCT m\.thread\)/.test(sql)
+        prepare: (sql) => (LOOK.test(sql)
           ? { bind: () => ({ all: () => hung }) } : prepare(sql)),
       },
     };

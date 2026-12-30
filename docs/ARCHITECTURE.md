@@ -1570,7 +1570,9 @@ after a person posts, or a message is deleted, the thread is vectorized: each me
 a hash of the text its vector was made from (`messages.embedded`), so only new and edited
 messages are embedded again, and a deleted one loses its vector. The cron enqueues the
 threads whose vectors are older than their latest message (`threads.vectorized_through`),
-which also fills the index the first time. Alert threads (a bot's posts) get no vectors here.
+which also fills the index the first time; a D1 index has a thread only while it is behind
+(`threads_behind`), so a run reads those, not every thread. Alert threads (a bot's posts) get no
+vectors here.
 A re-filed thread's vectors are made again (its hashes cleared, a vectorize job queued), so
 that they carry its new team and org; re-filed as an alert or ignored, it loses them. The
 knowledge bases' concepts have theirs here too (`type: kb`, see "Search" under
@@ -5850,7 +5852,8 @@ slug, `unit: 'org'`, since a dream changes what every thread of the customer rea
 channels have had no message for eight hours and there has been no dream since their latest one,
 the cron (`src/dreams.js`) hands kb-org to the customer's knowledge-base agent
 (`kb:<team>:<org>`, the team of its latest channel with an agent). Only customers with a message in
-the last week, a kb-org of at least five concepts and a channel with an agent take part, and at
+the last week, a kb-org of at least five concepts and a channel with an agent take part (when each
+one's channels were last active is one search of an index, `threads_org_active`), and at
 most three dreams start per cron run. The agent dreams in a session of its own, pinned to kb-org
 (`src/agent/dream.js`): the mechanics are `dreams` of
 [@ai-ecoverse/pi-durable-extras](https://github.com/ai-ecoverse/pi-durable-extras), shared with
@@ -7411,7 +7414,8 @@ post in the threads of each org of type `partner` (`derive`):
 Guessing from "not staff and not the customer's domain" would call a customer's second domain a
 partner; this starts from the orgs said to be partners instead, and leaves out what names a
 customer. The regular cron groups the messages into counts per org and domain in D1 (migration
-0122). Cold inboxes read those counts rather than grouping every message again. Before the
+0122), from two indexes that have only what it counts (`messages_outside`, `threads_said`), not from
+the messages and the threads themselves, most of which are alerts. Cold inboxes read those counts rather than grouping every message again. Before the
 first refresh, after an hour without one, or on an explicit refresh, the same query runs live.
 An isolate keeps what it derived only for the remaining hour of its inputs; what changes it (an org's
 name, type or icon, a merge, an edit of `partner_domains`) forgets it in its own isolate, and the

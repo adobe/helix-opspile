@@ -109,14 +109,18 @@ export const SCHEDULE = [
  * five minutes on (events.d1Queries, the first two minutes of 93 twenty-minute ticks, December 13
  * and 14); a job not named cost too little to tell, or works too seldom (the models, the map).
  *
- * Two are newer, the sums of their queries' own means over December 23 to 30: `partners` and
- * `domainCounts`, whose scans grow with every thread and message. `partners` is from before its
+ * Two are newer, from the sums of their queries' own means over December 23 to 30: `partners` and
+ * `domainCounts`, whose scans grew with every thread and message. `partners` is from before its
  * scans were made one of the messages and one of the threads (on made-up data of that size, 56%
- * less), and is a run that works: one in three since, spread over a minute or so.
+ * less), and is a run that works: one in three since, spread over a minute or so. `domainCounts`
+ * is an estimate: its 2,800 then, less the 64% its query saves on made-up data of that size since
+ * it reads two indexes instead (the migration scan_indexes). `dreams` and `vectors` read every
+ * thread too, 1 to 2 s a run by then, and find the few they want by an index since: too little to
+ * tell.
  */
 export const D1_MS = {
   partners: 4600,
-  domainCounts: 2800,
+  domainCounts: 1000,
   exports: 400,
   profiles: 300,
   followModel: 300,
@@ -124,14 +128,12 @@ export const D1_MS = {
   previews: 160,
   hunches: 150,
   trends: 100,
-  vectors: 90,
   cogs: 40,
   signals: 35,
   experimentStates: 21,
   bots: 18,
   rethreads: 14,
   suggest: 12,
-  dreams: 7,
   channels: 3,
 };
 
