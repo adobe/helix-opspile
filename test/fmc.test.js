@@ -15,8 +15,9 @@ import { readFileSync } from 'node:fs';
 import { before, describe, it } from 'node:test';
 import { instance } from '@viz-js/viz';
 import {
-  readGraph, renderFmc, roundedPath, route, stretchGraph, wrap,
+  drawLayout, readGraph, renderFmc, roundedPath, route, stretchGraph, wrap,
 } from '../src/fmc.js';
+import { CLUSTER_KINDS, NODE_KINDS } from '../src/dot.js';
 import { plainNote, stackDot } from '../src/fmcstack.js';
 import { FMC_PATH, fmcScript } from '../src/page.js';
 import { parseStack, stackFile, stackView } from '../src/stack.js';
@@ -161,6 +162,122 @@ describe('FMC block diagrams (src/fmc.js)', () => {
   });
 });
 
+/** Everything a drawing has: its elements, each with its attributes. */
+const DRAWN = {
+  svg: ['xmlns', 'class', 'viewBox', 'width', 'height', 'role', 'aria-label'],
+  title: [],
+  g: ['class', 'data-part', 'tabindex', 'data-flow', 'data-seen', 'data-layer', 'data-r'],
+  path: ['class', 'data-flow', 'data-flows', 'd'],
+  rect: ['class', 'x', 'y', 'width', 'height', 'rx'],
+  circle: ['class', 'cx', 'cy', 'r'],
+  text: ['class', 'x', 'y', 'text-anchor'],
+  tspan: ['class', 'x', 'dy'],
+};
+const ENTITIES = {
+  '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'",
+};
+const plain = (s) => s.replace(/&[^;]*;/g, (e) => ENTITIES[e]);
+
+/**
+ * The elements of `svg`, `[{ name, attrs }]`, read as strictly as XML is: throws where it is not
+ * well-formed, or has what no drawing has.
+ */
+function elements(svg) {
+  const out = [];
+  const open = [];
+  let rest = svg;
+  while (rest) {
+    const [all, text, close, name, attrs, empty] = /^(?:((?:[^<>&]|&(?:amp|lt|gt|quot|#39);)+)|<\/(\w+)>|<(\w+)((?: [\w-]+="(?:[^"<>&]|&(?:amp|lt|gt|quot|#39);)*")*)(\/?)>)/.exec(rest) || [];
+    assert.ok(all && (open.length || rest === svg), `well-formed at ${rest.slice(0, 80)}`);
+    if (close) {
+      assert.equal(close, open.pop());
+    } else if (!text) {
+      const list = [...attrs.matchAll(/ ([\w-]+)="([^"]*)"/g)].map(([, k, v]) => [k, plain(v)]);
+      const names = list.map(([k]) => k);
+      assert.ok(DRAWN[name], `<${name}>`);
+      assert.deepEqual(names.filter((k, i) => !DRAWN[name].includes(k) || names.indexOf(k) !== i), [], `<${name}>`);
+      out.push({ name, attrs: Object.fromEntries(list) });
+      if (!empty) {
+        open.push(name);
+      }
+    }
+    rest = rest.slice(all.length);
+  }
+  assert.deepEqual(open, []);
+  return out;
+}
+
+describe('the values of a diagram in its drawing (src/fmc.js)', () => {
+  const VALUE = 'a"b<c>&d';
+  const QUOTED = '"a\\"b<c>&d"';
+  // What the renderer reads of Graphviz's layout, of the graph, its clusters, nodes and edges.
+  const READ = ['fmc', 'label', 'note', 'part', 'flow', 'seen', 'tooltip', 'class', 'multi', 'request', 'labelloc', 'labeljust', 'shape', 'style', 'width', 'height', 'pos', 'bb', 'lp', 'rankdir', 'trees', 'stretch', 'rowlabel', 'layer', 'dashed', 'dir', 'arrowhead', 'arrowtail', 'lhead', 'ltail'];
+  /** Every kind of node, frames in one another and edges, with the attribute `a` at `where`. */
+  const diagram = (where, a) => {
+    const at = (w) => (w === where ? a : 'x=1');
+    return `digraph { graph [${at('graph defaults')}]; node [${at('node defaults')}]; edge [${at('edge defaults')}]; ${at('graph')};
+      { ${at('subgraph')}; subgraph cluster_in { In } }
+      subgraph cluster_a { label=Site; stretch=row; ${at('cluster')}; A [${at('node')}]; subgraph cluster_b { B } }
+      ${NODE_KINDS.map((k) => `${k} [fmc=${k}, request=true, ${at('node')}];`).join(' ')} cluster_z [${at('node')}];
+      A -> channel -> B [${at('edge')}]; A -> storage [dir=both, ${at('edge')}]; B -> person; A -> cluster_z; }`;
+  };
+  const kinds = (svg, of) => elements(svg).flatMap((e) => new RegExp(`^${of}-(\\S+)`).exec(e.attrs.class)?.[1] || []);
+
+  it('are escaped or read as numbers, whichever attribute has them and wherever it is set', () => {
+    for (const where of ['graph', 'graph defaults', 'subgraph', 'cluster', 'node', 'node defaults', 'edge', 'edge defaults']) {
+      for (const name of READ) {
+        const { svg } = renderFmc(viz, diagram(where, `${name}=${QUOTED}`), { title: VALUE, className: VALUE });
+        const drawn = elements(svg);
+        assert.ok(drawn.length > 8, `${name} on ${where}`);
+        assert.doesNotMatch(svg, /NaN|undefined|Infinity/, `${name} on ${where}`);
+        assert.equal(drawn[0].attrs['aria-label'], VALUE);
+      }
+    }
+  });
+
+  it('are so too in a layout that has them where dot writes numbers', () => {
+    const layout = JSON.stringify(viz.renderJSON(diagram('edge', 'flow=f')));
+    const drawLeaf = (list, i, key) => {
+      const json = JSON.parse(layout);
+      (list ? json[list][i] : json)[key] = VALUE;
+      const { svg } = drawLayout(json);
+      elements(svg);
+      assert.doesNotMatch(svg, /NaN|undefined|Infinity/, `${list} ${i} ${key}`);
+    };
+    const json = JSON.parse(layout);
+    const leaves = (o) => Object.keys(o).filter((k) => typeof o[k] !== 'object');
+    leaves(json).forEach((k) => drawLeaf(null, 0, k));
+    for (const list of ['objects', 'edges']) {
+      json[list].forEach((o, i) => leaves(o).forEach((k) => drawLeaf(list, i, k)));
+    }
+  });
+
+  it('keep what they say: an edge and its arrowhead have the flow as written', () => {
+    const drawn = elements(renderFmc(viz, `digraph { A -> B [flow=${QUOTED}] }`).svg);
+    const of = (cls) => drawn.find((e) => e.attrs.class === cls).attrs;
+    assert.equal(of('fmc-edge')['data-flow'], VALUE);
+    assert.equal(of('fmc-arrow')['data-flows'], VALUE);
+  });
+
+  it('draw a kind that is none as the default one, and the others as what they are', () => {
+    const node = (kind) => kinds(renderFmc(viz, `digraph { A [fmc=${kind}] }`).svg, 'fmc-node fmc');
+    const frame = (kind, on = 'cluster') => kinds(renderFmc(viz, on === 'cluster'
+      ? `digraph { subgraph cluster_a { fmc=${kind}; A } }` : `digraph { fmc=${kind}; subgraph cluster_a { A } }`).svg, 'fmc-frame fmc-frame');
+    for (const kind of ['agent', 'storage', 'channel', 'person', 'dots']) {
+      assert.deepEqual(node(kind.toUpperCase()), [kind]);
+    }
+    for (const kind of CLUSTER_KINDS) {
+      assert.deepEqual(frame(kind), [kind]);
+      assert.deepEqual(frame(kind, 'graph'), [kind], 'the graph\'s, for its clusters');
+    }
+    for (const kind of ['box', '""', 'constructor', QUOTED]) {
+      assert.deepEqual(node(kind), ['agent'], kind);
+      assert.deepEqual(frame(kind), ['group'], kind);
+      assert.deepEqual(frame(kind, 'graph'), ['group'], kind);
+    }
+  });
+});
+
 describe('stack drawings as FMC block diagrams (src/fmcstack.js)', () => {
   const acme = () => stackView(parseStack(stackFile(ACME_STACK)));
 
@@ -218,6 +335,7 @@ describe('stack drawings as FMC block diagrams (src/fmcstack.js)', () => {
     const { graph, svg } = renderFmc(viz, dot);
     assert.equal(graph.nodes.filter((n) => n.attrs.part != null).length, 2);
     assert.match(svg, /A&quot;; B -&gt; C; &quot;/);
+    elements(svg);
     assert.equal(plainNote('[www.acme.example](https://www.acme.example/), **bold**, `code`'), 'www.acme.example, bold, `code`');
   });
 
