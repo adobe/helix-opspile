@@ -491,6 +491,19 @@ candidates' signals where they changed, every pair's span (`first_at`, `last_at`
 the first and last post of the partner's people in the customer's threads, as far back as the
 inbox reads), and deletes the rows of pairs that are no candidate any more and that nobody decided.
 
+What the pairs are found from is one scan of the messages (`postedDomains`: who posts in each org's
+threads, by mail domain) and one of the threads (`threadPlaces`: the channels each org has threads
+in), both in src/orgmerge.js `loadFacts` and shared with the duplicate search, then the channels'
+members and the facts. The cron (`sweepPartners`) works them out once the list it kept is an hour
+old, and tries again twenty minutes on where that failed. Its scans go to D1 one at a time, each
+once the ten seconds before it held little else of them (`pacedDatabase`, src/d1pace.js), and to a
+read replica where there is one (`scanDatabase`, src/d1session.js): sent at once, they were more
+than D1 takes in ten seconds, and it turned everyone's queries away. The decisions they are held
+against, and all it writes, are the primary's, read once the scans are done. `domain_counts`
+("Partner domains") does not stand in for the scan of the messages: it counts other people and
+fewer orgs, and has a refiled thread under its old org for up to an hour.
+
+
 A partner works for a customer for a while: a pair has the admin team's dates too, `since` (given
 on confirming; else the first post is shown) and `until`, which makes it a former partner,
 confirmed and ended (`ended_by`, `ended_at`). Confirming a former partner makes it one again;
@@ -7591,7 +7604,8 @@ parts:
 So what was said shows within the hour (a quiet customer's within the day), what people change at
 once, and names of others (an area's, a technology's, someone's title) with the next count. The
 admin team's partner pairs (`kind` 'partners', src/orgpartners.js `keepPairs`) are the cron's
-`sync` too, kept every 20 minutes and shown with each pair's row as it is now (`storedPairs`): the
+`sync` too, kept every hour and shown with each pair's row as it is now (`storedPairs`), for up to
+six hours (`PAIRS_MAX_MS`) where the cron failed since: the
 review's partners queue asks Clef for more (`live`) only while it is open.
 
 ### Vendors

@@ -11,12 +11,13 @@
  */
 
 import { adminHref } from './address.js';
+import { pacedDatabase } from './d1pace.js';
+import { scanDatabase } from './d1session.js';
 import { isolateCache } from './isolatecache.js';
 import { readStored, writeStored } from './profilesnapshots.js';
 import {
   combined, factIndex, keyWeight, SPECIFIC, spreadOf,
 } from './factweights.js';
-import { orgDomain } from './favicons.js';
 import { json } from './http.js';
 import { CLEF, CLEF_MODEL, threadMessages } from './label.js';
 import { facts as orgFacts, mailDomains } from './orgmerge.js';
@@ -163,23 +164,11 @@ export function ownerOf(field, value) {
  * post), who is in each org's channels (`members`: `Map<org, Map<domain, people>>`), the owners
  * each org's facts name (`owners`: `Map<org, Map<owner, threads>>`), and the partners'
  * knowledge-base entries (`kb`: `Map<partner, [{ path, head, body }]>`: the path, title and
- * aliases, and the text, lowercase).
+ * aliases, and the text, lowercase). The first two are the duplicates' facts' (`f`: its `posted`
+ * and `memberDomains`): one scan of the messages, and one of the threads, for both.
  */
-async function loadEvidence(env) {
-  const [posters, members, owned, kb] = await Promise.all([
-    rows(env, `SELECT t.org, LOWER(SUBSTR(i.email, INSTR(i.email, '@') + 1)) AS domain,
-        COUNT(DISTINCT m.thread) AS threads, COUNT(DISTINCT m.author_key) AS people,
-        MIN(m.at) AS first, MAX(m.at) AS last
-      FROM messages m JOIN threads t ON t.thread = m.thread
-      JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +m.author_key
-      WHERE m.staff = 0 AND m.deleted = 0 AND m.counted = 1 AND i.email LIKE '%_@_%' AND t.org != ?1
-      GROUP BY t.org, domain`, UNASSIGNED),
-    rows(env, `WITH co AS (SELECT DISTINCT source, tenant, channel_id, org FROM threads WHERE org != ?1)
-      SELECT co.org, LOWER(SUBSTR(m.email, INSTR(m.email, '@') + 1)) AS domain,
-        COUNT(DISTINCT LOWER(m.email)) AS people
-      FROM channel_members m JOIN co ON co.source = m.source AND co.tenant = m.tenant
-        AND co.channel_id = m.channel_id
-      WHERE m.email LIKE '%_@_%' GROUP BY co.org, domain`, UNASSIGNED),
+async function loadEvidence(env, f) {
+  const [owned, kb] = await Promise.all([
     rows(env, `SELECT t.org, f.field, f.value, COUNT(DISTINCT f.thread) AS threads
       FROM facts f JOIN threads t ON t.thread = f.thread
       WHERE t.org != ?1 AND (f.field IN ('site', 'repo') OR (f.field = 'url' AND (f.value LIKE '%.aem.%'
@@ -191,8 +180,8 @@ async function loadEvidence(env) {
       WHERE b.kind = 'org'`),
   ]);
   const by = new Map();
-  for (const r of posters) {
-    if (orgDomain(env, r.domain)) {
+  for (const r of f.posted) {
+    if (r.org !== UNASSIGNED) {
       if (!by.has(r.org)) {
         by.set(r.org, []);
       }
@@ -204,13 +193,6 @@ async function loadEvidence(env) {
   for (const list of by.values()) {
     list.sort((x, y) => y.people - x.people || y.threads - x.threads
       || x.domain.localeCompare(y.domain));
-  }
-  const inChannels = new Map();
-  for (const r of members) {
-    if (!inChannels.has(r.org)) {
-      inChannels.set(r.org, new Map());
-    }
-    inChannels.get(r.org).set(r.domain, r.people);
   }
   const owners = new Map();
   for (const r of owned) {
@@ -237,7 +219,7 @@ async function loadEvidence(env) {
     });
   }
   return {
-    posters: by, members: inChannels, owners, kb: entries,
+    posters: by, members: f.memberDomains, owners, kb: entries,
   };
 }
 
@@ -290,16 +272,22 @@ async function loadFactEvidence(env, { fresh = false } = {}) {
   return { facts, factPosters };
 }
 
-async function loadAll(env, { fresh = false } = {}) {
-  const [ev, f] = await Promise.all([loadEvidence(env), loadFactEvidence(env, { fresh })]);
-  return { ...ev, ...f };
+async function loadAll(env, f, { fresh = false } = {}) {
+  const [ev, facts] = await Promise.all([
+    loadEvidence(env, f), loadFactEvidence(env, { fresh }),
+  ]);
+  return { ...ev, ...facts };
 }
 
 const evidenceKept = isolateCache(EVIDENCE_MS);
 
-/** The evidence (`loadEvidence`, `loadFactEvidence`), kept as src/orgmerge.js keeps its facts. */
-async function evidence(env, { fresh = false } = {}) {
-  return evidenceKept.get(env, (e) => loadAll(e, { fresh }), { fresh });
+/**
+ * What the pairs are found from: `[f, ev]`, the duplicates' facts and the evidence
+ * (`loadEvidence`, `loadFactEvidence`), kept as src/orgmerge.js keeps its facts.
+ */
+async function gathered(env, { fresh = false } = {}) {
+  const f = await orgFacts(env, { fresh });
+  return [f, await evidenceKept.get(env, (e) => loadAll(e, f, { fresh }), { fresh })];
 }
 
 /**
@@ -941,9 +929,8 @@ export async function pairQuotes(env, c, p, signals, ctx) {
 export async function partnerEvidence(env, customer, partner, {
   names = true, people: who = true,
 } = {}) {
-  const [f, ev, merges] = await Promise.all([
-    orgFacts(env),
-    evidence(env),
+  const [[f, ev], merges] = await Promise.all([
+    gathered(env),
     rows(env, 'SELECT slug FROM org_merges'),
   ]);
   const merged = new Set(merges.map((r) => r.slug));
@@ -1528,17 +1515,21 @@ async function judgeQuiet(env, pairs, orgs, ctx, { wait = ASK_TIMEOUT_MS, judgin
  * threads) is written where it changed, the decided pairs' too; and then Clef files what it asks
  * the admin team to decide (`partnerWants`, src/partnerrequests.js `clefRequests`), unless
  * `requests` is false.
+ *
+ * `scans` is the env the facts and the evidence are read with, where that is another than `env`
+ * (the cron's, `refreshPartners`). Everything else, what it decides by and writes, is `env`'s.
  */
 async function sync(env, {
-  fresh = false, ask = ASK_PER_LIST, wait = ASK_TIMEOUT_MS, requests = true,
+  fresh = false, ask = ASK_PER_LIST, wait = ASK_TIMEOUT_MS, requests = true, scans = env,
 } = {}) {
-  const [f, ev, kept, merges] = await Promise.all([
-    orgFacts(env, { fresh }),
-    evidence(env, { fresh }),
+  const [f, ev] = await gathered(scans, { fresh });
+  // Read once the scans are done, which the cron's takes its time for (`refreshPartners`): what is
+  // decided and written below goes by the decisions of now.
+  const [kept, merges] = await Promise.all([
     rows(env, 'SELECT * FROM org_partners'),
     rows(env, 'SELECT slug FROM org_merges'),
   ]);
-  // The facts may be from before a merge another isolate made.
+  // The facts may be from before a merge.
   const merged = new Set(merges.map((r) => r.slug));
   const orgs = new Map([...f.orgs].filter(([slug]) => !merged.has(slug)));
   const mail = await partnerMailDomains(env, orgs);
@@ -1673,8 +1664,17 @@ const shownOrg = (o, ctx) => {
   };
 };
 
-/** How old the cron's list may be for the admin team's page: it keeps one every 20 minutes. */
-const PAIRS_MAX_MS = 2 * 3600000;
+/**
+ * The cron finds the pairs again once the list kept is this old: every hour, as the ticks it may
+ * run in are twenty minutes apart, and the one an hour on is not to miss it by a few minutes.
+ */
+export const PAIRS_STALE_MS = 50 * 60000;
+/**
+ * How old the cron's list may be for the admin team's page. Past it, the page works the list out
+ * itself, every scan of it at once: so only when the cron failed for hours, not once or twice. The
+ * decisions and Clef's verdicts it shows are those of now whatever its age (`storedPairs`).
+ */
+export const PAIRS_MAX_MS = 6 * 3600000;
 /** What a pair's row says of it now, over what the kept list says (`storedPairs`). */
 const ROW_KEYS = ['p', 'checked', 'confirmed', 'dismissed', 'since', 'until', 'ended', 'quiet',
   'seen', 'endedP', 'endedFor', 'endedChecked'];
@@ -1749,25 +1749,45 @@ async function storedPairs(env, now = Date.now()) {
 }
 
 /**
- * The cron's: the pairs brought up to date, and Clef asked about a few (see `sync`); `{ skipped:
- * true }` and nothing written without the partner domains. `wait` as `sync`'s. The list is kept
- * for the admin team's page (`keepPairs`).
+ * The pairs brought up to date, and Clef asked about a few (see `sync`); `{ skipped: true }` and
+ * nothing written without the partner domains. `wait` as `sync`'s. The list is kept for the admin
+ * team's page (`keepPairs`), as of `now`, when the run began.
+ *
+ * Its scans read a copy of the database where there is one (`scanDatabase`), one at a time and
+ * with a pause after each (src/d1pace.js `pacedDatabase`, whose options `pace` is): sent at once,
+ * they overloaded D1 for everyone. So a run takes a minute or so. `d1` says what they cost.
  */
-export async function refreshPartners(env, { wait } = {}) {
-  const s = await sync(env, { fresh: true, wait });
+export async function refreshPartners(env, { wait, now = Date.now(), pace = {} } = {}) {
+  const scans = pacedDatabase(await scanDatabase(env), pace);
+  const s = await sync(env, { fresh: true, wait, scans: { ...env, DB: scans.db } });
   const { pairs, unchecked, skipped } = s;
   // The admin team's list shows what was found here until the next run (`storedPairs`).
-  await keepPairs(env, s).catch((e) => console.error(JSON.stringify({
+  await keepPairs(env, s, now).catch((e) => console.error(JSON.stringify({
     route: 'orgpartners', kept: 'failed', error: e.message,
   })));
   if (skipped) {
     return { skipped: true };
   }
   return {
+    d1: { ...scans.stats, ms: Math.round(scans.stats.ms), max: Math.round(scans.stats.max) },
     pairs: pairs.length,
     likely: pairs.filter((x) => !x.dismissed && (x.confirmed || (x.p ?? 0) >= LIKELY)).length,
     unchecked,
   };
+}
+
+/**
+ * The cron's, every twenty minutes: `refreshPartners`, once the list kept is PAIRS_STALE_MS old.
+ * A run that failed kept none, and one without the partner domains (`skipped`) does not count, so
+ * the next tick tries again. `{ fresh }`, when it was kept, where it is young still.
+ */
+export async function sweepPartners(env, now = Date.now(), options = {}) {
+  const at = await env.DB.prepare(`SELECT at FROM profile_snapshots WHERE kind = 'partners'
+    AND slug = 'all' AND json_extract(numbers, '$.skipped') IS NOT 1`).first('at');
+  if (at && now - at < PAIRS_STALE_MS) {
+    return { fresh: new Date(at).toISOString() };
+  }
+  return refreshPartners(env, { ...options, now });
 }
 
 /** Whether a pair is a likely one: confirmed, or Clef says so and nobody dismissed it. */
@@ -1790,9 +1810,8 @@ async function onePair(env, customer, partner, { fresh = false, wait = ASK_TIMEO
   if (!SLUG.test(String(customer)) || !SLUG.test(String(partner)) || customer === partner) {
     return null;
   }
-  const [f, ev, kept, merges] = await Promise.all([
-    orgFacts(env, { fresh }),
-    evidence(env, { fresh }),
+  const [[f, ev], kept, merges] = await Promise.all([
+    gathered(env, { fresh }),
     rows(env, 'SELECT * FROM org_partners WHERE customer = ?', customer),
     rows(env, 'SELECT slug FROM org_merges'),
   ]);

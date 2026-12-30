@@ -1,7 +1,7 @@
 ---- MODULE PartnerPairs ----
 (* Partner pairs and their requests: the pairs' sync, the admin team's decisions, Clef's requests.
    A pair of a customer and a partner (`org_partners`), its requests (`org_partner_requests`), the
-   pairs' sync (src/orgpartners.js `sync`: the cron's every 20 minutes, and the admin team's list
+   pairs' sync (src/orgpartners.js `sync`: the cron's every hour, and the admin team's list
    loads, `live` rounds one after another while the review's queue is open, in other isolates)
    and the people who decide. docs/STATE-MACHINES.md, "Partner pair" and "Partner request";
    docs/models/README.md runs it.
@@ -14,9 +14,10 @@
    dismissed, nothing.
 
    A sync, each step one D1 statement or batch:
-     SRead      Promise.all: SELECT * FROM org_partners (`kept`, the decision it goes by), and the
-                facts and evidence, the isolate's (up to 5 minutes old: with Stale, the truth
-                before the last change)
+     SRead      the facts and evidence, the isolate's or scanned anew (up to 5 minutes old, or
+                from the start of the cron's scans, a minute or so before: with Stale, the truth
+                before the last change), then SELECT * FROM org_partners (`kept`, the decision it
+                goes by), which is never older than they are
      SBatch     db.batch: the candidate's upsert (signals, span: never a decision), and the DELETE
                 of a pair `kept` says nobody decided that is no candidate, WHERE confirmed_at IS
                 NULL AND dismissed_at IS NULL (FixDeleteGuard). Clef is asked then, and the quiet
@@ -73,7 +74,7 @@
    writes two pairs' in a way one pair does not show).
 
    Code (compared with this model; `npm run models -- --stamp PartnerPairs` after comparing again):
-     src/orgpartners.js sync fe109fc6
+     src/orgpartners.js sync a073e0a8
      src/orgpartners.js partnerWants 6f3d507f
      src/orgpartners.js decidePartner 71c78fe5
      src/orgpartners.js endPartner cadd27e2

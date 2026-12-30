@@ -20,12 +20,19 @@
  * turned many away ("DB is overloaded", within the tick's first ten seconds), and the inbox's
  * requests of the same seconds with them. Now each slot carries about a quarter of them, and a
  * tick's heavy ones run in turn (`inTurn`): each starts once the one before it is done, or
- * HEAVY_WAIT_MS after it started.
+ * HEAVY_WAIT_MS after it started, and after D1 turned a query away only once that is over.
+ *
+ * Turns do not make a job cheaper: D1 counts what the last ten seconds took (src/d1pace.js), and
+ * the partner pairs' scans, sent at once, filled that alone, on more than half of their runs
+ * (December 23 to 30), and closed D1 to the jobs after them and to everyone. A job whose scans add
+ * up spreads them itself (`pacedDatabase`), and comes last in its tick, so none waits for it.
  *
  * A heavy job is one that costs D1 most (D1_MS, measured), or a lot on the runs it works (a
  * daily model, the weekly map, a compile). Fifteen twenty-minute jobs are, and four slots cannot
  * give each its own, so each slot has three or four, which run in turn.
  */
+
+import { WINDOW_MS } from './d1pace.js';
 
 /** The one trigger (cloudflare.config.ts). */
 export const CRON = '*/5 * * * *';
@@ -40,11 +47,16 @@ export const SLOTS = PERIOD_MS / TICK_MS;
 
 /**
  * How long a heavy job holds up the next one of its tick at most: past the slowest heavy job's
- * 90th percentile (40 s, the profiles'), so one that hangs costs the others under a minute each,
- * and the last of a tick's six heavy jobs at most starts within four minutes, before the next
- * tick.
+ * 90th percentile (40 s, the profiles'), so one that hangs costs the others under a minute each.
+ * With D1's window waited for after each (WINDOW_MS, ten seconds), the last of a tick's six heavy
+ * jobs at most starts within 275 seconds, before the next tick, and the partner pairs, fifth in
+ * theirs, within 220: their minute or so of spread scans ends before it too.
  */
 export const HEAVY_WAIT_MS = 45000;
+
+const sleep = (ms) => new Promise((resolve) => {
+  setTimeout(resolve, ms);
+});
 
 /** `when`, for each of `light` and each of `heavy`. */
 function entries(when, light, heavy) {
@@ -66,11 +78,13 @@ export const SCHEDULE = [
   // Slots 0 and 2, away from the weekly topic map. Two bounded sweeps of twenty sources
   // every twenty minutes; the fifteen-minute freshness check skips the last sweep's successes.
   ...entries({ every: 10, slot: 0 }, ['signals'], []),
-  // Slot 0 (:00, :20, :40): the partner pairs, the costliest of all, nearly alone.
+  // Slot 0 (:00, :20, :40): the partner pairs, the costliest of all, nearly alone, once an hour by
+  // the age of the list kept. Last: they take a minute or so, a scan at a time, and the others need
+  // only a small read on most runs.
   ...entries({ every: 20, slot: 0 }, [
     'subscription', 'kbTeams', 'kbEntries', 'kbStacks', 'accessSync', 'mirrors', 'discord',
     'mcpOauth', 'mcpGlobals', 'oauth',
-  ], ['partners', 'mentionModel', 'kbCatalog']),
+  ], ['mentionModel', 'kbCatalog', 'partners']),
   // Slot 1 (:05, :25, :45).
   ...entries({ every: 20, slot: 1 }, [
     'rethreads', 'suggest', 'dreams', 'githubRequests', 'claims', 'slackJoin', 'followRules',
@@ -94,9 +108,15 @@ export const SCHEDULE = [
  * What a run cost D1, in milliseconds of query time over the queries' own of the same seconds
  * five minutes on (events.d1Queries, the first two minutes of 93 twenty-minute ticks, December 13
  * and 14); a job not named cost too little to tell, or works too seldom (the models, the map).
+ *
+ * Two are newer, the sums of their queries' own means over December 23 to 30: `partners` and
+ * `domainCounts`, whose scans grow with every thread and message. `partners` is from before its
+ * scans were made one of the messages and one of the threads (on made-up data of that size, 56%
+ * less), and is a run that works: one in three since, spread over a minute or so.
  */
 export const D1_MS = {
-  partners: 2250,
+  partners: 4600,
+  domainCounts: 2800,
   exports: 400,
   profiles: 300,
   followModel: 300,
@@ -105,7 +125,6 @@ export const D1_MS = {
   hunches: 150,
   trends: 100,
   vectors: 90,
-  domainCounts: 90,
   cogs: 40,
   signals: 35,
   experimentStates: 21,
@@ -139,11 +158,22 @@ export function due({ cron, scheduledTime } = {}) {
 
 /**
  * Runs `runs` (functions that start a job) in turn: each once the one before it settled, or
- * `waitMs` after it started, whichever comes first. Settles when all of them have.
+ * `waitMs` after it started, whichever comes first. If D1 turned something of the run away as
+ * overloaded by then, whichever job's, the next one starts only when that window is over (`left`,
+ * src/d1pace.js `overloadWatch`'s): it would only be turned away too. It waits so once, at most
+ * WINDOW_MS, so a D1 that stays overloaded does not push a tick's jobs into the next tick. Settles
+ * when all of them have.
  */
-export async function inTurn(runs, { waitMs = HEAVY_WAIT_MS } = {}) {
+export async function inTurn(runs, {
+  waitMs = HEAVY_WAIT_MS, left = () => 0, pause = sleep,
+} = {}) {
   const started = [];
   for (const run of runs) {
+    const closed = Math.min(left(), WINDOW_MS);
+    if (closed > 0) {
+      // eslint-disable-next-line no-await-in-loop
+      await pause(closed);
+    }
     const p = Promise.resolve().then(run).catch(() => {});
     started.push(p);
     let timer;

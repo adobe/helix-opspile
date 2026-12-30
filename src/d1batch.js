@@ -194,18 +194,17 @@ export function batchedDatabase(db, {
 const ASKS = new Set(['all', 'first', 'raw', 'run']);
 
 /**
- * `db` (a D1 binding, or anything shaped like one) whose reads D1 turned away as overloaded are
- * asked again once, after `pause(wait())`, and nothing else changed: each query goes to D1 when
- * it is asked, on its own. A statement whose SQL only reads (`batchable`) is asked again however
- * it is asked (`all()`, `first()`, `raw()`, `run()`), and so is a `batch()` of such statements
- * only; a write, or a batch with one, is not (see above). A session (`withSession`) is wrapped
- * as the database is, and `UNDERLYING` answers the binding under it.
+ * `db` (a D1 binding, or anything shaped like one) whose every query goes through `through(ask,
+ * { reads })`, which calls `ask` to send it and answers what the caller gets: a statement however
+ * it is asked (`all()`, `first()`, `raw()`, `run()`), and a `batch()` as one. `reads` is whether
+ * its SQL only reads (`batchable`; of a batch, all of it). Nothing else changes: each goes to D1
+ * on its own, with D1's own statements. A session (`withSession`) is wrapped as the database is,
+ * and `UNDERLYING` answers the binding under it.
  */
-export function patientDatabase(db, { pause = sleep, wait = backoff } = {}) {
+export function askedThrough(db, through) {
   if (!db || typeof db.prepare !== 'function') {
     return db;
   }
-  const retry = { pause, wait };
   // Each statement of this wrapper: the one under it, and whether it reads.
   const own = new WeakMap();
   const statement = (stmt, reads) => {
@@ -221,8 +220,8 @@ export function patientDatabase(db, { pause = sleep, wait = backoff } = {}) {
         if (prop === 'bind') {
           return (...args) => statement(Reflect.apply(v, target, args), reads);
         }
-        if (reads && ASKS.has(prop)) {
-          return (...args) => patiently(() => Reflect.apply(v, target, args), retry);
+        if (ASKS.has(prop)) {
+          return (...args) => through(() => Reflect.apply(v, target, args), { reads });
         }
         return v.bind(target);
       },
@@ -250,14 +249,22 @@ export function patientDatabase(db, { pause = sleep, wait = backoff } = {}) {
           const reads = stmts.length > 0 && stmts.every((s) => own.has(s) && own.get(s).reads);
           // D1 wants its own statements back.
           const under = stmts.map((s) => (own.has(s) ? own.get(s).stmt : s));
-          const ask = () => Reflect.apply(v, target, [under, ...rest]);
-          return reads ? patiently(ask, retry) : ask();
+          return through(() => Reflect.apply(v, target, [under, ...rest]), { reads });
         };
       }
       if (prop === 'withSession') {
-        return (...args) => patientDatabase(Reflect.apply(v, target, args), retry);
+        return (...args) => askedThrough(Reflect.apply(v, target, args), through);
       }
       return v.bind(target);
     },
   });
+}
+
+/**
+ * `db` whose reads D1 turned away as overloaded are asked again once, after `pause(wait())`, and
+ * nothing else changed (`askedThrough`). A write, or a batch with one, is not (see above).
+ */
+export function patientDatabase(db, { pause = sleep, wait = backoff } = {}) {
+  const retry = { pause, wait };
+  return askedThrough(db, (ask, { reads }) => (reads ? patiently(ask, retry) : ask()));
 }

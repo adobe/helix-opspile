@@ -109,6 +109,13 @@ function env() {
   };
 }
 
+/** What a run found, without what its scans cost. */
+async function refreshed(e, options) {
+  const found = await refreshPartners(e, options);
+  delete found.d1;
+  return found;
+}
+
 async function call(e, me, method, path, body) {
   const url = new URL(`https://opspile.example${path}`);
   const request = new Request(url, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -687,7 +694,7 @@ describe('admin: partners', () => {
     assert.deepEqual((await call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1')).body.pairs, []);
     assert.deepEqual((await call(e, ADA, 'GET', '/api/admin/org-partners')).body.pairs, []);
     const at = () => e.DB.rows('SELECT at FROM profile_snapshots WHERE kind = \'partners\'')[0].at;
-    e.DB.sqlite.exec('UPDATE profile_snapshots SET at = at - 3 * 3600000');
+    e.DB.sqlite.exec('UPDATE profile_snapshots SET at = at - 7 * 3600000');
     const old = at();
     await call(e, ADA, 'GET', '/api/admin/org-partners');
     assert.ok(at() > old);
@@ -695,7 +702,7 @@ describe('admin: partners', () => {
 
   it('keeps a candidate until it is none, and a decided pair after', async () => {
     const e = env();
-    assert.deepEqual(await refreshPartners(e), { pairs: 1, likely: 1, unchecked: 0 });
+    assert.deepEqual(await refreshed(e), { pairs: 1, likely: 1, unchecked: 0 });
     e.DB.sqlite.exec("DELETE FROM messages WHERE author_key IN ('slack:E1:U1', 'slack:E1:U2') AND channel_id = 'C1'");
     e.DB.sqlite.exec("DELETE FROM facts WHERE value = 'globex-web/www'");
     await refreshPartners(e);
@@ -747,7 +754,7 @@ describe('admin: partners', () => {
       return prepare(sql);
     };
     const asked = e.AI.asked.length;
-    assert.deepEqual(await quiet(() => refreshPartners(e)), { skipped: true });
+    assert.deepEqual(await quiet(() => refreshed(e)), { skipped: true });
     // An admin team's load shows the pairs as they were, and says so.
     const r = await quiet(() => call(e, ADA, 'GET', '/api/admin/org-partners?fresh=1'));
     assert.equal(r.body.skipped, true);
@@ -757,7 +764,7 @@ describe('admin: partners', () => {
     // Found again, it goes on as before.
     e.DB.prepare = prepare;
     forgetPartnerDomains();
-    assert.deepEqual(await refreshPartners(e), { pairs: 1, likely: 1, unchecked: 0 });
+    assert.deepEqual(await refreshed(e), { pairs: 1, likely: 1, unchecked: 0 });
   });
 
   it('stores no verdict when Clef times out, and asks again the next time', async () => {
@@ -768,12 +775,12 @@ describe('admin: partners', () => {
     const never = { run: () => new Promise(() => {}) };
     const silent = () => {
       e.AI = never;
-      return refreshPartners(e, { wait: 20 });
+      return refreshed(e, { wait: 20 });
     };
     assert.deepEqual(await silent(), { pairs: 1, likely: 0, unchecked: 1 });
     assert.deepEqual(row(), { p: null, fingerprint: null });
     e.AI = fakeAI();
-    assert.deepEqual(await refreshPartners(e), { pairs: 1, likely: 1, unchecked: 0 });
+    assert.deepEqual(await refreshed(e), { pairs: 1, likely: 1, unchecked: 0 });
     assert.equal(row().p, 0.9);
     // Shown something else, a timeout keeps the verdict it had, stale, for the next ask.
     e.DB.sqlite.exec("UPDATE org_partners SET fingerprint = 'before'");

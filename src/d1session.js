@@ -132,3 +132,18 @@ export async function primaryBookmark(env) {
     return null;
   }
 }
+
+/**
+ * The database for scans that need not see the last second's writes, in a job outside a request: a
+ * session that starts at the copy nearest to it, so that they take nothing from the primary, at
+ * least as new as the primary is now (`primaryBookmark`). `env.DB`, which is the primary, without
+ * read replication (`D1_READ_REPLICAS`), where a session would be the primary's anyway. What the
+ * job decides or writes by is read from `env.DB` itself.
+ */
+export async function scanDatabase(env) {
+  if (!env.DB || !env.D1_READ_REPLICAS) {
+    return env.DB;
+  }
+  const from = await primaryBookmark(env) || 'first-unconstrained';
+  return sessionDatabase(env.DB, from) || env.DB;
+}
