@@ -1695,7 +1695,9 @@ first time one is opened). Graphviz cannot run in a Worker (it is
 WebAssembly compiled from bytes, which Workers refuse), so every write of a `.dot` is checked by
 src/dot.js instead: the DOT grammar, the edge operator of the graph's kind, the FMC kinds, at most
 400 nodes and 64 KB. A write it refuses says which line; what passes, Graphviz then lays out on the
-server, and a write of what dot calls an error is refused with dot's words (src/diagrams.js).
+server, and a write of what dot calls an error is refused with dot's words (src/diagrams.js). The
+drawing itself takes any DOT: a kind it does not know is drawn as the default one, and attribute
+values are written escaped.
 
 **The renderer Worker.** Graphviz runs on the server in a Worker of its own,
 `helix-opspile-graphviz` (src/graphviz/worker.js, graphviz/cloudflare.config.ts), as the agents'

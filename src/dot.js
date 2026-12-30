@@ -185,9 +185,12 @@ function read(text) {
   const checkAttr = (name, value, where, line) => {
     const v = String(value).toLowerCase();
     if (name === 'fmc') {
-      const kinds = where === 'cluster' ? CLUSTER_KINDS : NODE_KINDS;
-      if (where !== 'graph' && !kinds.includes(v)) {
-        throw new DotError(line, `fmc on a ${where === 'cluster' ? 'subgraph' : 'node'} is one of ${kinds.join(', ')}, not "${value}"`);
+      const on = { cluster: 'subgraph', graph: 'graph' }[where] || 'node';
+      const kinds = on === 'node' ? NODE_KINDS : CLUSTER_KINDS;
+      // The graph's kind (or that of a subgraph that is no cluster) holds for the clusters in it
+      // that have none. A node's kind says nothing there; it always passed, so it still does.
+      if (!kinds.includes(v) && !(on === 'graph' && NODE_KINDS.includes(v))) {
+        throw new DotError(line, `fmc on a ${on} is one of ${kinds.join(', ')}, not "${value}"`);
       }
     }
     if (name === 'request' && !REQUEST.test(v)) {

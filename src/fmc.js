@@ -43,9 +43,14 @@
  * `part` on a node and `flow` on an edge become `data-part` and `data-flow`, `tooltip` a title.
  * Colors are classes (`fmc-…`), which the page's stylesheet gives Spectrum 2 colors.
  *
+ * A kind that is none of src/dot.js's is drawn as the default one. Every value of the diagram is
+ * written escaped, or read as a number.
+ *
  * Edges with `style=invis` only place the nodes. Edge labels are not drawn (in `dot` they would
  * also take a rank of their own): what passes over a connection is the label of its channel.
  */
+
+import { CLUSTER_KINDS, NODE_KINDS } from './dot.js';
 
 /* eslint-disable no-continue -- the loops skip what they do not draw or route */
 /* eslint-disable no-underscore-dangle -- Graphviz's own names (`_gvid`) */
@@ -75,6 +80,16 @@ const num = (n) => String(Math.round(n * 10) / 10);
 const box = ([xa, ya], [xb, yb]) => [
   Math.min(xa, xb), Math.max(xa, xb), Math.min(ya, yb), Math.max(ya, yb),
 ];
+/** The first `n` numbers of Graphviz's "x,y,…", 0 for what is none. */
+const numbers = (s, n) => {
+  const list = String(s ?? '').split(',').map(Number);
+  return Array.from({ length: n }, (_, i) => (Number.isFinite(list[i]) ? list[i] : 0));
+};
+/** The kind `v` names, `otherwise` when it is none of `kinds`. */
+const kindOf = (v, kinds, otherwise) => {
+  const kind = String(v ?? '').toLowerCase();
+  return kinds.includes(kind) ? kind : otherwise;
+};
 const truthy = (v) => v === true || /^(true|yes|1)$/i.test(String(v ?? ''));
 
 /** About how wide `s` is, in px, at `size` (sans serif, or monospace with `mono`). */
@@ -174,7 +189,7 @@ function sample(pts) {
  */
 export function readGraph(json) {
   const lr = /^(LR|RL)$/i.test(json.rankdir || '');
-  const [, , W, H] = String(json.bb || '0,0,0,0').split(',').map(Number);
+  const [, , W, H] = numbers(json.bb, 4);
   const xy = (x, y) => [x, H - y];
   const uv = ([x, y]) => (lr ? [y, x] : [x, y]);
   const toXY = (u, v) => (lr ? [v, u] : [u, v]);
@@ -185,17 +200,16 @@ export function readGraph(json) {
     if (!o.pos || o.bb) {
       continue;
     }
-    const [x, y] = o.pos.split(',').map(Number);
-    const [X, Y] = xy(x, y);
-    const w = Number(o.width) * PT;
-    const h = Number(o.height) * PT;
+    const [X, Y] = xy(...numbers(o.pos, 2));
+    const w = numbers(o.width, 1)[0] * PT;
+    const h = numbers(o.height, 1)[0] * PT;
     const [cu, cv] = uv([X, Y]);
     const [du, dv] = lr ? [h, w] : [w, h];
     const n = {
       id: o._gvid,
       name: o.name,
       attrs: o,
-      kind: String(o.fmc || (o.style === 'invis' ? 'invis' : 'agent')).toLowerCase(),
+      kind: kindOf(o.fmc, NODE_KINDS, o.style === 'invis' ? 'invis' : 'agent'),
       x: X,
       y: Y,
       w,
@@ -260,7 +274,7 @@ export function readGraph(json) {
     if (!o.bb || !/^cluster/.test(o.name || '')) {
       continue;
     }
-    const [llx, lly, urx, ury] = o.bb.split(',').map(Number);
+    const [llx, lly, urx, ury] = numbers(o.bb, 4);
     const [X0, Y0] = xy(llx, ury);
     const [X1, Y1] = xy(urx, lly);
     const [ua, va] = uv([X0, Y0]);
@@ -272,12 +286,11 @@ export function readGraph(json) {
       }
     }
     const members = (o.nodes || []).map((g) => byGvid.get(g)).filter(Boolean);
-    const lp = o.lp ? o.lp.split(',').map(Number) : null;
     clusters.push({
       id: o._gvid,
       name: o.name,
       attrs: o,
-      kind: String(o.fmc || 'group').toLowerCase(),
+      kind: kindOf(o.fmc, CLUSTER_KINDS, 'group'),
       depth,
       x0: X0,
       y0: Y0,
@@ -288,7 +301,7 @@ export function readGraph(json) {
       v0: Math.min(va, vb),
       v1: Math.max(va, vb),
       label: o.label && o.label !== '\\N' ? String(o.label) : '',
-      lp: lp ? xy(lp[0], lp[1]) : null,
+      lp: o.lp ? xy(...numbers(o.lp, 2)) : null,
       members,
       rmin: Math.min(...members.map((n) => n.rank)),
       rmax: Math.max(...members.map((n) => n.rank)),
@@ -1089,7 +1102,7 @@ export function svg(graph, routed, { title = '', pad = 10, className = '' } = {}
       }
     }
   }
-  const arrowSvg = [...arrows.values()].map((a) => `<path class="fmc-arrow"${a.flows.size ? ` data-flows="${[...a.flows].join(' ')}"` : ''} d="${a.d}"/>`).join('');
+  const arrowSvg = [...arrows.values()].map((a) => `<path class="fmc-arrow"${a.flows.size ? ` data-flows="${esc([...a.flows].join(' '))}"` : ''} d="${a.d}"/>`).join('');
   let nodes = graph.nodes.map((n) => nodeSvg(n, graph)).join('');
   nodes = nodes.replace(/<g class="fmc-r" data-r="(\d+)"><\/g>/g, (m, id) => {
     const n = graph.nodes.find((k) => String(k.id) === id);

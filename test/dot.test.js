@@ -15,7 +15,7 @@ import { describe, it } from 'node:test';
 import git from 'isomorphic-git';
 import { instance } from '@viz-js/viz';
 import {
-  checkDot, dotInfo, MAX_DOT_NODES,
+  checkDot, CLUSTER_KINDS, dotInfo, MAX_DOT_NODES, NODE_KINDS,
 } from '../src/dot.js';
 import { checkChanges, commitChanges } from '../src/agent/kbwrite.js';
 import { memfs } from '../src/agent/memfs.js';
@@ -49,6 +49,10 @@ describe('diagrams (src/dot.js)', () => {
     assert.equal(checkDot(DIAGRAM), null);
     assert.equal(checkDot('strict graph { a -- b -- c; d:n -- e:s:w }'), null);
     assert.equal(checkDot('digraph { "node" -> b; <b>html</b> -> c }'), null);
+    // The graph's kind is its clusters'. A node's there says nothing, and is let through.
+    for (const kind of [...CLUSTER_KINDS, ...NODE_KINDS]) {
+      assert.equal(checkDot(`digraph { fmc=${kind}; subgraph cluster_x { a } }`), null, kind);
+    }
     // And Graphviz draws it.
     const { svg } = renderFmc(await instance(), DIAGRAM);
     assert.match(svg, /^<svg /);
@@ -60,6 +64,9 @@ describe('diagrams (src/dot.js)', () => {
       ['graph g {\n a -> b }', /line 2: a graph joins nodes with --, not ->/],
       ['digraph {\n\n a [fmc=box] }', /line 3: fmc on a node is one of agent, storage, channel/],
       ['digraph { subgraph cluster_x { fmc=channel; a } }', /fmc on a subgraph is one of group, agent, storage, set, ushape/],
+      ['digraph {\n fmc=box; subgraph cluster_x { a } }', /line 2: fmc on a graph is one of group, agent, storage, set, ushape, not "box"/],
+      ['digraph { graph [fmc=box]; a }', /fmc on a graph is one of group/],
+      ['digraph { { fmc=box; subgraph cluster_x { a } } }', /fmc on a graph is one of group/],
       ['digraph { c [request=maybe] }', /request is true, back or false, not "maybe"/],
       ['digraph { a -> b', /expected "}" at the end/],
       ['digraph { a } x', /nothing may follow the diagram's closing "}"/],
