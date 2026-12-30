@@ -54,6 +54,12 @@ export function overloaded(e) {
   return /D1 DB is overloaded/i.test(`${said(e)} ${said(e && e.cause)}`);
 }
 
+/**
+ * The seconds a 503 for an overloaded D1 asks a client to wait (`Retry-After`): what `/api/*`,
+ * `/mcp` and the OAuth endpoints answer once it is `overloaded`.
+ */
+export const BUSY_RETRY_AFTER = 2;
+
 /** How long a read D1 turned away waits before it is asked again: 0.5–1.5 s. */
 const backoff = () => 500 + Math.floor(Math.random() * 1000);
 const sleep = (ms) => new Promise((resolve) => {

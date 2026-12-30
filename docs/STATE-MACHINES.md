@@ -1675,7 +1675,9 @@ again. An app that left gives the channel back to the younger org from the next 
 **Opspile OAuth codes and tokens.** issued → used, expired, or ended with their connection
 (`src/oauth.js`). A client redeems a code or a refresh token in one batch (`redeem`): the new tokens
 are inserted from the row, and the row is deleted. So two redemptions cannot both win, and one that
-dies leaves either the row or its tokens. The cron removes what ran out.
+dies leaves either the row or its tokens. One that D1 turns away as overloaded is a 503 with
+`Retry-After` and leaves the row: the client sends the same code or refresh token again. The cron
+removes what ran out.
 
 **Connected agent.** approved (waiting) → active ⇄ quiet → disconnected, given up by its client, or
 ran out (a row of `oauth_connections`; `src/connectedagents.js`, docs/ARCHITECTURE.md, "Connected
