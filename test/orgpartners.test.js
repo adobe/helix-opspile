@@ -748,7 +748,7 @@ describe('admin: partners', () => {
     forgetEvidence();
     const prepare = e.DB.prepare.bind(e.DB);
     e.DB.prepare = (sql) => {
-      if (sql.includes('COUNT(DISTINCT LOWER(i.email)) AS people, COUNT(DISTINCT m.thread)')) {
+      if (sql.includes('WITH writers AS')) {
         throw new Error('D1 DB is overloaded');
       }
       return prepare(sql);

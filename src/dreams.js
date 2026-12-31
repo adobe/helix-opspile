@@ -43,14 +43,19 @@ const iso = (ms) => new Date(ms).toISOString();
  * Customers due a dream at `now`: in the `dream` arm, kb-org with MIN_ENTRIES concepts, their
  * latest message between ACTIVE_MS and QUIET_MS ago, no dream since it and none open, and a
  * channel with an agent. `[{ org, team, quietSince, entries }]`, the longest quiet first.
+ *
+ * From the knowledge bases, not the threads: each customer's latest message is one search of the
+ * index `threads_org_active`, whose expression and condition (`IS`, not `=`) the query has as they
+ * are there. Grouping the threads by customer read every one of them, alerts too.
  */
 export async function dueDreams(env, now = Date.now()) {
-  const { results } = await env.DB.prepare(`WITH latest AS (
-      SELECT org, MAX(MAX(COALESCE(any_at, ''), COALESCE(last_at, ''))) AS at
-      FROM threads WHERE kind = 'channel' AND org != '' GROUP BY org)
-    SELECT l.org, l.at, k.entries FROM latest l
-      JOIN knowledge_bases k ON k.kind = 'org' AND k.slug = l.org
-    WHERE l.at <= ? AND l.at >= ? AND k.entries >= ?
+  const { results } = await env.DB.prepare(`WITH latest AS MATERIALIZED (
+      SELECT k.slug AS org, k.entries, (
+          SELECT MAX(MAX(COALESCE(t.any_at, ''), COALESCE(t.last_at, '')))
+          FROM threads t WHERE t.kind IS 'channel' AND t.org = k.slug) AS at
+      FROM knowledge_bases k WHERE k.kind = 'org' AND k.slug != '' AND k.entries >= ?3)
+    SELECT l.org, l.at, l.entries FROM latest l
+    WHERE l.at <= ?1 AND l.at >= ?2
       AND NOT EXISTS (SELECT 1 FROM kb_dreams d WHERE d.org = l.org
         AND (d.started_at >= l.at OR d.ended_at IS NULL))
     ORDER BY l.at`).bind(iso(now - QUIET_MS), iso(now - ACTIVE_MS), MIN_ENTRIES).all();

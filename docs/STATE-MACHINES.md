@@ -1778,9 +1778,12 @@ A message is imported while every pile-1 object of it is the import's (`MIN` on 
 while all its messages are, so the same in any order; once live, never imported again.
 
 **Derived-data sync.** behind → caught up, per pipeline (`vectorized_through`, `indexed_through`,
-`exported_through`). A sweep compares each with the thread. An edit does not move `any_at`, so a dead
-job for an edit is not swept; it is in `dead_jobs`. Imported threads stay behind on vectors and
-full-text items until asked for (`scripts/replay.mjs`); they are exported.
+`exported_through`). A sweep compares each with the thread; the vectors' finds those behind by the
+index `threads_behind`, whose condition is that comparison, so the write that leaves a thread behind
+puts it there and the one that catches it up takes it out (one re-filed as an alert or ignored is
+there while it has a vector). An edit does not move `any_at`, so a dead job for an edit is not
+swept; it is in `dead_jobs`. Imported threads stay behind on vectors and full-text items until asked
+for (`scripts/replay.mjs`); they are exported.
 
 **Translation.** none → kept → stale → kept again, or pruned (`translations`, src/translate.js).
 A row is a message's translation into one language, with the hash of the body it is of: an edit

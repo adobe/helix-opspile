@@ -384,7 +384,7 @@ describe('a job whose scans add up', () => {
     assert.ok(primary.some((sql) => /SELECT \* FROM org_partners/.test(sql)));
     assert.ok(primary.some((sql) => /INSERT INTO org_partners/.test(sql)));
     assert.ok(primary.every((sql) => !/FROM messages m JOIN threads t ON|FROM threads NOT/.test(sql)
-      || /COUNT\(DISTINCT LOWER\(i\.email\)\)/.test(sql)));
+      || /WITH writers AS/.test(sql)));
   });
 });
 
@@ -435,7 +435,7 @@ describe('the partner pairs\' hour', () => {
     const e = inbox();
     const { prepare } = e.DB;
     e.DB.prepare = (sql) => {
-      if (/COUNT\(DISTINCT LOWER\(i\.email\)\)/.test(sql)) {
+      if (/WITH writers AS/.test(sql)) {
         throw new Error(BUSY);
       }
       return prepare(sql);
