@@ -1234,6 +1234,12 @@ export async function labelThread(env, key, now = new Date(), { force = false } 
  * and its retries take: the job died. Recent ones only: nobody looks at the older ones' labels.
  * Never an imported thread (src/history.js), which is labeled only when someone asks.
  * A thread whose job died within the day waits, so that one that always fails goes out once a day.
+ *
+ * It reads the threads of those days only, by the index `threads_team` (team, last_at): for each
+ * team that threads are filed under, the next one found by a search of that index too (`filed`),
+ * not by the teams' own table, which may lack one. `CROSS JOIN` keeps that order. The label is
+ * asked for first, and not joined, so that the dead jobs and messages are read only for the few
+ * threads that are behind. Threads of the same moment come in the order of their rows.
  */
 export async function sweepLabels(env, now = new Date()) {
   if (!env.AI || !env.NORMALIZE) {
@@ -1242,13 +1248,17 @@ export async function sweepLabels(env, now = new Date()) {
   if (!sweepsNow(now)) {
     return { skipped: 'not this run' };
   }
-  const { results } = await env.DB.prepare(`SELECT t.thread FROM threads t
-    LEFT JOIN labels l ON l.thread = t.thread
+  const { results } = await env.DB.prepare(`WITH RECURSIVE filed(team) AS (
+      SELECT MIN(team) FROM threads
+      UNION ALL SELECT (SELECT MIN(n.team) FROM threads n WHERE n.team > f.team)
+        FROM filed f WHERE f.team IS NOT NULL)
+    SELECT t.thread FROM filed f CROSS JOIN threads t ON t.team = f.team
     WHERE t.kind = 'channel' AND t.last_at >= ? AND t.last_at < ? AND t.imported = 0
-      AND (l.thread IS NULL OR l.labeled_through < t.last_at)
-      AND EXISTS (SELECT 1 FROM messages m WHERE m.thread = t.thread AND m.deleted = 0)
+      AND NOT EXISTS (SELECT 1 FROM labels l
+        WHERE l.thread = t.thread AND l.labeled_through >= t.last_at)
       AND NOT EXISTS (SELECT 1 FROM dead_jobs d WHERE d.job = 'label:' || t.thread AND d.at > ?)
-    ORDER BY t.last_at DESC LIMIT ?`)
+      AND EXISTS (SELECT 1 FROM messages m WHERE m.thread = t.thread AND m.deleted = 0)
+    ORDER BY t.last_at DESC, t.rowid LIMIT ?`)
     .bind(
       new Date(now.getTime() - LABEL_SWEEP_DAYS * 86400 * 1000).toISOString(),
       new Date(now.getTime() - LABEL_SWEEP_AFTER_MS).toISOString(),

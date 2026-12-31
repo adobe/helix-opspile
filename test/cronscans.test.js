@@ -13,13 +13,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { dueDreams } from '../src/dreams.js';
+import { sweepLabels } from '../src/label.js';
 import { derivedDomains, forgetPartnerDomains, refreshDomainCounts } from '../src/partners.js';
 import { UNASSIGNED } from '../src/rules.js';
 import { SWEEP, sweepVectors } from '../src/vectors.js';
 import { d1 } from './d1.js';
 
 // Three cron queries that read every thread or message until December 2026, and now read what they
-// need by an index (the migration scan_indexes): they find what they found. Made-up data only.
+// need by an index (the migration scan_indexes): they find what they found. A fourth, the labels'
+// sweep, by an index there was. Made-up data only.
 
 const NOW = Date.parse('2026-12-30T12:05:00Z');
 const HOUR = 3600000;
@@ -54,11 +56,22 @@ const OLD = {
       AND COALESCE(o.type, 'customer') IN ('customer', 'partner')
       AND t.org != ?1 AND t.org NOT IN (SELECT slug FROM org_merges)
     GROUP BY t.org, domain`,
+  // Nor did this one of threads of the same moment.
+  labels: `SELECT t.thread FROM threads t
+    LEFT JOIN labels l ON l.thread = t.thread
+    WHERE t.kind = 'channel' AND t.last_at >= ? AND t.last_at < ? AND t.imported = 0
+      AND (l.thread IS NULL OR l.labeled_through < t.last_at)
+      AND EXISTS (SELECT 1 FROM messages m WHERE m.thread = t.thread AND m.deleted = 0)
+      AND NOT EXISTS (SELECT 1 FROM dead_jobs d WHERE d.job = 'label:' || t.thread AND d.at > ?)
+    ORDER BY t.last_at DESC, t.rowid LIMIT ?`,
 };
 
 /** The new queries, by what only they say. */
 const NEW = {
-  dreams: /WITH latest AS/, vectors: /^SELECT thread FROM threads/, domains: /WITH writers AS/,
+  dreams: /WITH latest AS/,
+  vectors: /^SELECT thread FROM threads/,
+  domains: /WITH writers AS/,
+  labels: /filed\(team\) AS/,
 };
 
 /** Numbers that look random and are the same in every run. */
@@ -171,6 +184,45 @@ function inbox(seed, n = 500) {
   return DB;
 }
 
+/**
+ * An inbox of `n` threads for the labels' sweep at NOW: of a few teams, one of them without a name
+ * and none with a row of its own; last posted in at one of a few `moments`, so that many
+ * share one, the two ends of the sweep's window and a millisecond either side among them, or never;
+ * labeled up to that moment, before it, after it, up to '' or not at all; conversations, alerts
+ * and ignored ones, the import's too; with messages, only deleted ones or none; and some with a
+ * dead job, of their label or another's, within the day, a day old to the millisecond, or older.
+ */
+function unlabeled(seed, n = 600) {
+  const DB = d1();
+  const roll = dice(seed);
+  const pick = (list) => list[roll(list.length)];
+  const DAY = 24 * HOUR;
+  const [first, end] = [NOW - 14 * DAY, NOW - HOUR];
+  const moments = [first - DAY, first - 1, first, first + 1, end - 1, end, end + 1, NOW,
+    ...Array.from({ length: 12 }, (_, i) => end - (i + 1) * DAY)];
+  const run = (sql, ...args) => DB.sqlite.prepare(sql).run(...args);
+  for (let i = 0; i < n; i += 1) {
+    const thread = `slack:E1:C1:${i}`;
+    const last = roll(9) ? pick(moments) : null;
+    run(`INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind, path,
+        last_at, any_at, imported, updated_at)
+      VALUES (?, 'slack', 'E1', 'C1', ?, 'org1', ?, ?, 'p', ?, ?, ?, ?)`, thread, String(i), pick(['', 'admin', 'helix', 'Helix', 'zeta', 'team é']), pick(['channel', 'channel', 'channel', 'channel', 'alert', 'ignore']), last && iso(last), iso(last || NOW), roll(8) ? 0 : 1, iso(NOW));
+    const through = pick([undefined, null, last, last, last && last - 1, last && last - DAY,
+      last && last + 1]);
+    if (through !== undefined) {
+      run(`INSERT INTO labels (thread, labeled_through, model, labeled_at)
+        VALUES (?, ?, 'clef', ?)`, thread, through ? iso(through) : '', iso(NOW));
+    }
+    const deleted = pick([[0], [0], [0, 1], [1, 0, 0], [1], [1, 1], []]);
+    deleted.forEach((d, k) => run(`INSERT INTO messages (source, tenant, channel_id, id, thread, at,
+        deleted) VALUES ('slack', 'E1', 'C1', ?, ?, ?, ?)`, `${i}.${k}`, thread, iso(last || NOW), d));
+    if (!roll(4)) {
+      run('INSERT INTO dead_jobs (job, body, error, at) VALUES (?, \'{}\', \'down\', ?)', `${pick(['label', 'label', 'rethread'])}:${thread}`, iso(NOW - DAY + pick([-DAY, -1, 0, 1, HOUR])));
+    }
+  }
+  return DB;
+}
+
 /** What `fn` asks `DB` that `pattern` matches: `[{ sql, args, results }]`. */
 async function asked(DB, pattern, fn) {
   const list = [];
@@ -192,7 +244,11 @@ async function asked(DB, pattern, fn) {
 
 const queue = () => {
   const queued = [];
-  return { queued, sendBatch: async (l) => queued.push(...l.map((j) => j.body.vectorize)) };
+  return {
+    queued,
+    send: async (body) => queued.push(body.label),
+    sendBatch: async (l) => queued.push(...l.map((j) => j.body.vectorize)),
+  };
 };
 const VECTORS = { CONTENT: {}, AI: {} };
 const SEARCH = { SEARCH: {} };
@@ -260,6 +316,29 @@ describe('the cron\'s queries that read every thread and message', () => {
     assert.ok(found > 100 && unsaid > 20, `${found} ${unsaid}`);
   });
 
+  it('send out the threads whose label is behind that they sent, in their order', async () => {
+    let [full, few, ties] = [0, 0, 0];
+    // A big inbox has more than a run takes, a small one fewer.
+    for (const DB of [...seeds.map((seed) => unlabeled(seed)),
+      ...seeds.map((seed) => unlabeled(seed, 100)), d1()]) {
+      const NORMALIZE = queue();
+      // eslint-disable-next-line no-await-in-loop
+      const [now] = await asked(DB, NEW.labels, (db) => sweepLabels({
+        DB: db, NORMALIZE, AI: {},
+      }, new Date(NOW)));
+      const old = DB.rows(OLD.labels, ...now.args).map((r) => r.thread);
+      assert.deepEqual(NORMALIZE.queued, old);
+      const limit = now.args.at(-1);
+      full += old.length === limit ? 1 : 0;
+      few += old.length > 0 && old.length < limit ? 1 : 0;
+      // The last it takes and the first it leaves are of the same moment.
+      const next = DB.rows(OLD.labels, ...now.args.slice(0, -1), limit + 1);
+      const at = (r) => DB.rows('SELECT last_at FROM threads WHERE thread = ?', r.thread)[0].last_at;
+      ties += next.length > limit && at(next[limit]) === at(next[limit - 1]) ? 1 : 0;
+    }
+    assert.ok(full > 3 && few > 3 && ties > 3, `${full} ${few} ${ties}`);
+  });
+
   it('read an index each, never the threads or the messages themselves', async () => {
     const DB = inbox(1, 20);
     const planOf = async (pattern, fn) => {
@@ -274,9 +353,10 @@ describe('the cron\'s queries that read every thread and message', () => {
         },
       });
       assert.equal(list.length, 1);
-      const args = Array(Math.max(...list[0].match(/\?\d/g).map((p) => Number(p.slice(1))))).fill(1);
+      const numbers = (list[0].match(/\?\d/g) || []).map((p) => Number(p.slice(1)));
+      const args = Array(Math.max(0, ...numbers) || list[0].split('?').length - 1).fill(1);
       return DB.rows(`EXPLAIN QUERY PLAN ${list[0]}`, ...args).map((r) => r.detail)
-        .filter((d) => /^(SCAN|SEARCH) (t|m|threads|messages)\b/.test(d));
+        .filter((d) => /^(SCAN|SEARCH) (t|n|m|threads|messages)\b/.test(d));
     };
     assert.deepEqual(await planOf(NEW.dreams, (db) => dueDreams({ DB: db }, NOW)), [
       'SEARCH t USING INDEX threads_org_active (org=?)',
@@ -290,6 +370,16 @@ describe('the cron\'s queries that read every thread and message', () => {
       'SEARCH threads USING INDEX threads_said (thread=?)',
       // Only for a thread that says no person posted in it.
       'SEARCH threads USING INDEX sqlite_autoindex_threads_1 (thread=?)',
+    ]);
+    const labels = await planOf(NEW.labels, (db) => sweepLabels({
+      DB: db, NORMALIZE: queue(), AI: {},
+    }, new Date(NOW)));
+    assert.deepEqual(labels.filter((d) => !/^SEARCH m\b/.test(d)), [
+      // The teams that threads are filed under, one search each.
+      'SEARCH threads USING COVERING INDEX threads_team',
+      'SEARCH n USING COVERING INDEX threads_team (team>?)',
+      // And each one's threads of the window.
+      'SEARCH t USING INDEX threads_team (team=? AND last_at>? AND last_at<?)',
     ]);
   });
 
