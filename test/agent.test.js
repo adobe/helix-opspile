@@ -35,7 +35,9 @@ import { seed, seedNote, seedPin } from '../src/agent/seed.js';
 import {
   dream, dreamOf, dreamsOf, pinOf,
 } from '../src/agent/dream.js';
-import { setAgent, setTeamDefault } from '../src/agent/enabled.js';
+import {
+  setAgent, setAgents, setTeamDefault, unsetAgents,
+} from '../src/agent/enabled.js';
 import { agentEnv } from '../src/agent/agentenv.js';
 import { toolsFor } from '../src/agent/agenttools.js';
 import {
@@ -222,6 +224,24 @@ describe('thread agents', () => {
     assert.equal(await agentEnabled(e, 'C3', 'helix'), false);
     await setTeamDefault(e, 'helix', false, 'Ada');
     assert.equal(await agentEnabled(e, 'C4', 'helix'), false);
+  });
+
+  it('switch many channels at once, or forget who switched them, past D1\'s 100 parameters', async () => {
+    const DB = d1();
+    const e = { AGENTS: {}, DB };
+    const ids = Array.from({ length: 95 }, (_, n) => `P${n}`);
+    await setAgents(e, [...ids, 'P0'], true, 'Ada');
+    const count = () => DB.rows('SELECT COUNT(*) AS n FROM agent_channels')[0].n;
+    assert.equal(count(), 95);
+    assert.equal(await agentEnabled(e, 'P94'), true);
+    await setAgents(e, ['P1'], false, 'Bo');
+    assert.equal(await agentEnabled(e, 'P1'), false);
+    await unsetAgents(e, ids.slice(1));
+    assert.deepEqual(DB.rows('SELECT channel_id, changed_by FROM agent_channels'), [
+      { channel_id: 'P0', changed_by: 'Ada' },
+    ]);
+    await setTeamDefault(e, 'helix', true, 'Ada');
+    assert.equal(await agentEnabled(e, 'P94', 'helix'), true);
   });
 
   it('check every message not written by staff with Clef, and withhold flagged ones', async () => {

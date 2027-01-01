@@ -620,6 +620,105 @@ describe('thread agents in the knowledge-base editor', () => {
     assert.deepEqual([res.apps, res.warning], [[], undefined]);
   });
 
+  it('switch a portal app\'s organizations together, only those the caller may switch', async () => {
+    const DB = d1({ teams: [{ slug: 'helix', name: 'Helix ops' }, { slug: 'edge', name: 'Edge ops' }, { slug: 'admin', name: 'Admin' }] });
+    const thread = (channel, team, kind = 'channel') => `('portal:t:${channel}:1', 'portal', 't', '${channel}', '1', 'acme',
+      '${team}', '${kind}', 'ch-${channel}', 'p', '2026-10-22T00:00:00Z', '2026-10-22T00:00:00Z', '2026-10-22T00:00:00Z')`;
+    DB.sqlite.exec(`INSERT INTO knowledge_bases (repo, kind, slug, remote, created_at) VALUES
+        ('kb-org-acme', 'org', 'acme', 'r', '2026-10-22T00:00:00Z'),
+        ('kb-team-helix', 'team', 'helix', 'r', '2026-10-22T00:00:00Z');
+      INSERT INTO threads (thread, source, tenant, channel_id, root_id, org, team, kind, channel_name,
+          path, last_at, any_at, updated_at) VALUES
+        ('slack:E1:C1:1', 'slack', 'E1', 'C1', '1', 'acme', 'helix', 'channel', 'aem-acme', 'p', '2026-10-22T00:00:00Z', '2026-10-22T00:00:00Z', '2026-10-22T00:00:00Z'),
+        ${thread('p1', 'helix')}, ${thread('p2', 'helix')}, ${thread('p3', 'helix')},
+        ${thread('p5', 'edge')}, ${thread('p6', 'helix', 'alert')}`);
+    // App `panel`: two organizations of helix, one re-filed to edge, and an alert channel; p3 is
+    // of another app.
+    const listed = [['p1', 'panel'], ['p2', 'panel'], ['p3', 'console'], ['p5', 'panel'], ['p6', 'panel']]
+      .map(([channel, host]) => ({
+        channel, host, hostTeam: 'helix', product: host, name: `${host}-${channel}`, shownName: 'Acme',
+      }));
+    let accessChannels = async () => ({ ok: true, channels: listed });
+    const env = {
+      DB, AGENTS: {}, AGENT_MODEL: 'm', PORTAL: { accessChannels: (a) => accessChannels(a) },
+    };
+    const MANAGER = { ...MEMBER, teams: [{ slug: 'helix', role: 'manager' }] };
+    const EDGE = {
+      id: 3, email: 'cy@staff.example', name: 'Cy', teams: [{ slug: 'edge', role: 'manager' }],
+    };
+    const logged = [];
+    const put = async (me, body) => {
+      const { log } = console;
+      console.log = (line) => logged.push(line);
+      try {
+        const res = await call(env, me, 'PUT', '/api/kb/agent', body);
+        return [res.status, await res.json()];
+      } finally {
+        console.log = log;
+      }
+    };
+    const rows = () => DB.rows('SELECT channel_id, enabled, changed_by FROM agent_channels ORDER BY channel_id')
+      .map((r) => [r.channel_id, r.enabled, r.changed_by]);
+    const counts = ([status, b]) => [status, b.changed, b.unchanged, b.skipped];
+
+    // A team's knowledge base: the app's organizations there, not another app's, not alerts.
+    assert.deepEqual(counts(await put(MANAGER, { repo: 'kb-team-helix', app: 'panel', enabled: true })), [200, 2, 0, 0]);
+    assert.deepEqual(rows(), [['p1', 1, 'Bo'], ['p2', 1, 'Bo']]);
+    assert.match(logged.join('\n'), /"app":"panel","enabled":true,"changed":2/);
+    // Already so: nothing written.
+    assert.deepEqual(counts(await put(MANAGER, { repo: 'kb-team-helix', app: 'panel', enabled: true })), [200, 0, 2, 0]);
+
+    // A customer's knowledge base, in every team: a manager switches only their team's, and the
+    // others are counted, not named.
+    let [status, body] = await put(MANAGER, { repo: 'kb-org-acme', app: 'panel', enabled: false });
+    assert.deepEqual([status, body], [200, {
+      ok: true, app: 'panel', changed: 2, unchanged: 0, skipped: 1,
+    }]);
+    assert.deepEqual(rows(), [['p1', 0, 'Bo'], ['p2', 0, 'Bo']]);
+    assert.deepEqual(counts(await put(EDGE, { repo: 'kb-org-acme', app: 'panel', enabled: true })), [200, 1, 0, 2]);
+    assert.deepEqual(rows(), [['p1', 0, 'Bo'], ['p2', 0, 'Bo'], ['p5', 1, 'Cy']]);
+    // Another team's manager switches none of a team's.
+    [status, body] = await put(EDGE, { repo: 'kb-team-helix', app: 'panel', enabled: true });
+    assert.equal(status, 403);
+    assert.deepEqual(rows(), [['p1', 0, 'Bo'], ['p2', 0, 'Bo'], ['p5', 1, 'Cy']]);
+
+    // Reset: they follow their team's default again; channels nobody switched are left alone.
+    await put(MANAGER, { team: 'helix', enabled: true });
+    assert.deepEqual(counts(await put(MANAGER, { repo: 'kb-team-helix', app: 'panel', reset: true })), [200, 2, 0, 0]);
+    assert.deepEqual(rows(), [['p5', 1, 'Cy']]);
+    const res = await (await call(env, MANAGER, 'GET', '/api/kb/channels?repo=kb-team-helix')).json();
+    assert.deepEqual(res.channels.filter((c) => c.app === 'panel').map((c) => [c.channelId, c.agent.enabled, c.agent.via]), [
+      ['p1', true, 'team'], ['p2', true, 'team'], ['p6', false, null],
+    ]);
+    assert.deepEqual(counts(await put(MANAGER, { repo: 'kb-team-helix', app: 'panel', reset: true })), [200, 0, 2, 0]);
+    // On by the team's default already: turning them all on keeps them following it.
+    assert.deepEqual(counts(await put(MANAGER, { repo: 'kb-team-helix', app: 'panel', enabled: true })), [200, 0, 2, 0]);
+    assert.deepEqual(rows(), [['p5', 1, 'Cy']]);
+
+    // Not without a valid ask, an app here, a knowledge base, or a manager's role.
+    assert.equal((await put(MANAGER, { repo: 'kb-team-helix', app: 'panel', enabled: 'yes' }))[0], 400);
+    const both = {
+      repo: 'kb-team-helix', app: 'panel', reset: true, enabled: true,
+    };
+    assert.equal((await put(MANAGER, both))[0], 400);
+    assert.equal((await put(MANAGER, { repo: 'kb-team-helix', app: 'nope', enabled: true }))[0], 404);
+    assert.equal((await put(MANAGER, { repo: 'kb-team-nope', app: 'panel', enabled: true }))[0], 404);
+    assert.equal((await put(MEMBER, { repo: 'kb-team-helix', app: 'panel', enabled: true }))[0], 403);
+
+    // A portal that does not answer: the app's channels are unknown, so nothing changes.
+    accessChannels = async () => ({ error: 'down' });
+    const { error } = console;
+    console.error = () => {};
+    try {
+      [status, body] = await put(MANAGER, { repo: 'kb-team-helix', app: 'panel', enabled: false });
+    } finally {
+      console.error = error;
+    }
+    assert.equal(status, 502);
+    assert.doesNotMatch(body.error, /down/);
+    assert.deepEqual(rows(), [['p5', 1, 'Cy']]);
+  });
+
   it('list the knowledge bases with their entries and the tools turned on', async () => {
     const DB = d1({ teams: [{ slug: 'helix', name: 'Helix ops' }, { slug: 'admin', name: 'Admin' }] });
     DB.sqlite.exec(`INSERT INTO knowledge_bases (repo, kind, slug, remote, created_at, entries) VALUES
