@@ -16,9 +16,12 @@ import { api, searchInbox } from '../src/api.js';
 import {
   buildNames, forgetSearchNames, NAMES_KEY, personName, STALE_MS, sweepSearchNames,
 } from '../src/searchnames.js';
+import { QUIET_MS, WINDOW_MS } from '../src/d1pace.js';
+import { HEAVY_WAIT_MS } from '../src/schedule.js';
 import { findEntity, parseEntity } from '../src/searchentity.js';
 import { d1 } from './d1.js';
 import { fakeBucket } from './fakes.js';
+import { BUSY, busiest, slowD1 } from './slowd1.js';
 
 // Made-up teams, channels, people and texts only.
 const ADA = {
@@ -198,6 +201,51 @@ describe('search names', () => {
     assert.equal((await call({
       id: 9, email: 'x@else.example', teams: [], staff: 0,
     })).status, 403);
+  });
+
+  it('spreads its scans, is done before the next job starts, and finds the same', async () => {
+    const env = setup();
+    // As the two scans were measured in production, and the accounts' names.
+    const w = slowD1(env.DB, (sql) => {
+      if (/FROM messages m JOIN threads/.test(sql)) {
+        return 1300;
+      }
+      return (/FROM threads WHERE kind/.test(sql) && 1500) || (/FROM identities/.test(sql) && 100) || 2;
+    });
+    const r = await sweepSearchNames({ ...env, DB: w.db }, NOW, { pace: w.pace });
+    assert.equal(r.d1.max, 1500);
+    const scans = w.ran.filter((x) => x.ms > QUIET_MS);
+    assert.equal(scans.length, 2);
+    assert.ok(scans[1].start >= scans[0].end + WINDOW_MS);
+    assert.ok(busiest(w.ran) <= 1500 + QUIET_MS, String(busiest(w.ran)));
+    // And the tick's next job finds little of it in its window.
+    assert.ok(w.used() <= QUIET_MS);
+    assert.ok(w.clock() < HEAVY_WAIT_MS, String(w.clock()));
+    assert.deepEqual(
+      JSON.parse(env.CHANNELS.objects.get(NAMES_KEY).body),
+      JSON.parse(JSON.stringify(await buildNames(setup(), NOW))),
+    );
+  });
+
+  it('sends nothing more once D1 turned a query away, and tries again in the next tick', async () => {
+    const env = setup();
+    await sweepSearchNames(env, NOW);
+    const kept = env.CHANNELS.objects.get(NAMES_KEY);
+    let asked = 0;
+    const DB = {
+      ...env.DB,
+      prepare: (sql) => {
+        asked += 1;
+        if (/FROM threads WHERE kind/.test(sql)) {
+          throw new Error(BUSY);
+        }
+        return env.DB.prepare(sql);
+      },
+    };
+    await assert.rejects(sweepSearchNames({ ...env, DB }, NOW + STALE_MS), /overloaded/);
+    assert.ok(asked < 8);
+    assert.equal(env.CHANNELS.objects.get(NAMES_KEY), kept);
+    assert.ok((await sweepSearchNames(env, NOW + STALE_MS + 300000)).built > 0);
   });
 
   it('answers none, for a minute, before the cron built them: never builds them in a request', async () => {

@@ -144,7 +144,8 @@ function cronJobs(controller, env) {
     watches: () => pollWatches(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', watches: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', watches: 'error', error: e.message }))),
-    // The search box's names (src/searchnames.js), once they are an hour old: two scans of D1.
+    // The search box's names (src/searchnames.js), once they are an hour old: two scans of D1, some
+    // ten seconds apart.
     // The page reads them from R2, so that typing a name in the search asks D1 nothing.
     searchNames: () => sweepSearchNames(env)
       .then((r) => console.log(JSON.stringify({ route: 'cron', searchNames: r })))
@@ -266,8 +267,9 @@ function cronJobs(controller, env) {
       .then((r) => console.log(JSON.stringify({ route: 'cron', partners: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', partners: 'error', error: e.message }))),
     // The teams' and customers' overviews that are due, counted again and stored for their pages
-    // (src/profilerefresh.js); the partner pairs' run keeps the admin team's list itself.
-    profiles: () => refreshProfiles(env)
+    // (src/profilerefresh.js), spread over the tick and done before the next one; the partner
+    // pairs' run keeps the admin team's list itself.
+    profiles: () => refreshProfiles(env, { tick: now })
       .then((r) => console.log(JSON.stringify({ route: 'cron', profiles: r })))
       .catch((e) => console.error(JSON.stringify({ route: 'cron', profiles: 'error', error: e.message }))),
     // Adobe's GitHub organizations that threads name and the GitHub App does not read: a request

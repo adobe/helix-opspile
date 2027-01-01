@@ -2056,8 +2056,9 @@ repositories that exist and their git remotes. Internal slugs (`_unassigned`) ge
   (`GET /api/search/names`, which the browser keeps ten minutes) and asks the Worker nothing as you
   type. The Worker never reads D1 for them in a request either: the cron builds them at most once
   an hour ([src/searchnames.js](../src/searchnames.js), a scan of threads and one of messages,
-  about a second of D1), in the five-minute runs, in turn with the tick's other heavy jobs
-  (src/schedule.js), and writes them to pile 2's read cache (`snapshots/search-names.json`,
+  a second or more of D1 each), in the five-minute runs, in turn with the tick's other heavy jobs
+  (src/schedule.js), its two scans ten seconds apart (`pacedDatabase`, src/d1pace.js) and on a read
+  replica where there is one (`scanDatabase`), some 25 seconds in all, and writes them to pile 2's read cache (`snapshots/search-names.json`,
   beside the folder snapshots), which an isolate keeps five minutes. Before the first build the
   answer is no names, which the page asks for again a minute on. Names, numbers and team slugs only: no mail address, for
   every internal user, as Customers and Teams show them. Picking one (a click, ↓ and Enter)
@@ -7593,10 +7594,10 @@ parts:
 - **counted** (`teamCore`, `orgCore`): the chart, the people, the customers, the collaborators, the
   teams, the channels, the technologies, the answers, what a vendor's, a partner's or a customer's
   partners add. Stored, with the week its window ends in and a digest of the inputs it was counted
-  with. The cron's run every 20 minutes counts again what is due, up to 40 a run, one after the
-  other: one never counted (every team, every org with a thread in the window), one of an earlier
-  week, a team's an hour old, an org's an hour old whose threads moved since (the busiest first),
-  any other org's a day old;
+  with. The cron's run every 20 minutes counts again what is due, one after the other: one never
+  counted (every team, every org with a thread in the window) or of an earlier week, the teams and
+  the busiest orgs first; a team's an hour old, an org's an hour old whose threads moved since, any
+  other org's a day old, these by how long they have been due;
 - **inputs** (`teamInputs`, `orgInputs`): what people change on it, read on every view: a team's
   row, members and roles, followed technologies and areas, catalog and shared channels; an org's
   row, merge, follow rules, shared channels, stack drawing and the admin team's decisions on its
@@ -7606,6 +7607,16 @@ parts:
   view that finds it so, and stored for the next;
 - **its knowledge base** (`teamKb`, `orgKb`): its entries and Contacts, read on every view and drawn
   over the counted part (`withTeamKb`, `withOrgKb`): its agents write it all day.
+
+A run leaves D1 room for everyone else. It asks one query at a time, and none while those of the last
+ten seconds took more than `ROOM_MS` (750 ms; `pacedDatabase`, src/d1pace.js), so ten seconds hold at
+most that and one query; it reads a replica where there is one (`scanDatabase`). Most runs take about
+a minute. It goes on for at most `LAST_MS` (four and a half minutes) of its five-minute tick, and
+after D1 turned a query away only once that window is over. What one run counted together would be
+due together again, so a run also counts a few ahead of their time where a later one would have more
+than its share (`enough`): the teams spread over the hour's three runs, the quiet customers over the
+day's. On a Monday, when all are due for the new week, and after an outage, they are all counted
+within two hours or so, the teams in the first run.
 
 So what was said shows within the hour (a quiet customer's within the day), what people change at
 once, and names of others (an area's, a technology's, someone's title) with the next count. The

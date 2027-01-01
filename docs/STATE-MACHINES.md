@@ -1982,8 +1982,9 @@ marked reported has its move told unless the follow ended.
 **Search names.** none → built → an hour old → built again (`snapshots/search-names.json` in the
 `CHANNELS` bucket, its `at` in the object's custom metadata, `src/searchnames.js`). The five-minute
 cron builds them, in turn with the tick's other heavy jobs ("Cron schedule"), once they are
-STALE_MS old or missing; a failed build (D1 overloaded) writes nothing, the last ones stay, and the
-next run, five minutes on, tries again. `GET /api/search/names` reads them from R2, never D1,
+STALE_MS old or missing, its scans ten seconds apart on a copy of the database at least as new as the
+primary when it began; a failed build (D1 overloaded) sends nothing more and writes nothing, the
+last ones stay, and the next run, five minutes on, tries again. `GET /api/search/names` reads them from R2, never D1,
 and an isolate keeps what it read KEEP_MS, so a new build reaches the page within KEEP_MS and the
 browser's MAX_AGE. No request builds them: before the first build it answers none, for
 EMPTY_MAX_AGE, and keeps nothing. Its ETag is the build's `at`. The page (`ui/searchnames.js`) keeps
@@ -2841,9 +2842,10 @@ with `D1_READ_REPLICAS` set), so the reads an event sets off see what it is abou
 in `localStorage`, for every tab: bookmarks are hex fields of fixed width, and of two as long the
 greater is the newer, so an older one never replaces it. Anything that is not a bookmark is not
 passed to D1. The queue, the crons and the Durable Objects read and write at the primary, as
-without replication; so does everything when it is off. One cron job reads elsewhere: the partner
-pairs' scans run in a session from the primary's bookmark of when the run began (`scanDatabase`),
-and what the run decides by and writes is the primary's.
+without replication; so does everything when it is off. Three cron jobs read elsewhere: the partner
+pairs' scans, the search's names and the stored overviews run in a session from the primary's
+bookmark of when the run began (`scanDatabase`), and what they write is the primary's, as is what
+the partner pairs' run decides by.
 
 **Needs a hand.** idle → loading → ok, or error (`hand.status`, `hand.gen`, `hand.failed`,
 `hand.keys` in `ui/inbox.js`; src/hand.js; [docs/models/HandList.tla](models/HandList.tla)). The
@@ -2906,9 +2908,17 @@ src/profilesnapshots.js, src/profilerefresh.js; docs/ARCHITECTURE.md, "Stored ov
 row is written by the cron (`refreshProfiles`) or by a view that found none it could use (`storedOr`),
 always whole: the counted numbers, `at`, the `week` of its window and the digest of its `inputs`.
 A view uses it while all three hold: the same week, the same inputs, younger than `MAX_AGE_MS`.
-The cron counts again, most due first: never counted, an earlier week, an hour old (a team, or an
-org whose threads' `last_at` is later than `at`), a day old (`QUIET_MS`, under `MAX_AGE_MS`);
-at most `MOST` a run and for `BUDGET_MS`, the rest left for the next. A team no longer in `teams`,
+The cron counts again, first what no view can use (never counted, an earlier week), then by how long
+each is due: an hour old (`ACTIVE_MS`, fifty minutes, as the runs are twenty apart: a team, or an org
+whose threads' `last_at` is later than `at`), a day old (`QUIET_MS`, under `MAX_AGE_MS`; it
+goes before the hourly ones from `QUIET_LATE_MS` on, so neither kind waits behind the other for
+ever). A run also counts ahead of
+time as many as keep every later run at its even share (`enough`), so a bunch comes apart. It starts
+none after `LAST_MS` of its tick, nor more than `MOST`; the rest stay due for the next. One that
+fails (D1 overloaded) writes nothing and stays due; the run goes on once D1's window is over, and
+stops after `OVERLOADS` of those. What it counts from is a copy at least as new as the primary when
+the run began, which is its `at`: a change to the inputs since leaves another digest, and the next
+view counts it again. A team no longer in `teams`,
 or an org merged, loses its row. The admin team's partner pairs are one row too (`kind`
 'partners'), written by every `sync` of the list (the cron's, `fresh`, `live`, or a view that found
 it older than `PAIRS_MAX_MS`, six hours), and shown under each pair's row as it is now. The cron

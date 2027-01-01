@@ -43,19 +43,22 @@ function durationOf(answer) {
  * `db` for one run of a job whose scans add up: whatever it is asked at once goes to D1 one query
  * at a time, and none while those of the last WINDOW_MS took more than QUIET_MS. So no ten seconds
  * hold more than one of its scans and QUIET_MS of small reads, however long the scans get and
- * however many there are. A query's cost is what D1 says it took, else how long it was waited for.
+ * however many there are. A query's cost is what D1 says it took, else how long it was waited for;
+ * one D1 turned away as overloaded fills the window.
  *
  * Once a query fails, the ones after it fail with it, unsent: the run is lost, and its other scans
- * would only add to what overloads D1. `stats` is what the run asked so far: `{ queries, ms, max,
- * replica }`, `replica` those a read replica answered.
+ * would only add to what overloads D1. A run of many parts, each of which may fail alone, paces
+ * each with a call of its own and hands them all the same `ran`, what was asked so far
+ * (src/profilerefresh.js): the next part is sent, once the window has room. `stats` is what was
+ * asked so far: `{ queries, ms, max, replica }`, `replica` those a read replica answered.
  */
 export function pacedDatabase(db, {
   windowMs = WINDOW_MS, quietMs = QUIET_MS, clock = () => Date.now(), pause = sleep,
+  ran = [], // { end, ms }, the oldest first
 } = {}) {
   const stats = {
     queries: 0, ms: 0, max: 0, replica: 0,
   };
-  const ran = []; // { end, ms }, the oldest first
   let failed = null;
   let last = Promise.resolve();
   /** How long until the window has room again. */
@@ -89,6 +92,8 @@ export function pacedDatabase(db, {
       stats.replica += answer && answer.meta && answer.meta.served_by_primary === false ? 1 : 0;
       return answer;
     } catch (error) {
+      const end = clock();
+      ran.push({ end, ms: overloaded(error) ? Infinity : end - start });
       failed = { error };
       throw error;
     }
