@@ -27,15 +27,25 @@ const ENTRY = 'COALESCE(t.logical_thread, t.thread)';
 /** A customer of a conversation: none of the unassigned (`_…`). */
 const REAL_ORG = "t.org IS NOT NULL AND t.org NOT LIKE '\\_%' ESCAPE '\\'";
 
-/** SQL that joins thread row `t` to its tag of `kind`, and the tag's column. */
-const TAGS = {
-  tech: { join: 'JOIN thread_tech g ON g.thread = t.thread', col: 'g.tech', where: '' },
-  // The areas, as before there were topics under them, and none uncounted (src/areas.js).
-  area: {
-    join: 'JOIN thread_areas g ON g.thread = t.thread', col: 'g.area', where: `AND ${countedArea('g.area')}`,
-  },
-  org: { join: '', col: 't.org', where: `AND ${REAL_ORG}` },
-};
+/** SQL: tag `g` of `thread_areas` is an area that counts (no topic under one: src/areas.js). */
+const COUNTED_AREA = countedArea('g.area');
+
+/**
+ * SQL: of each person `p` and tag, how many entries `k` the rows `t` have (a CTE of `{ p, k,
+ * thread, org }`, and what `orgWhere` says of `t`), as `{ kind, person, id, n }`. The threads are
+ * found once for the three kinds: a statement each found the same ones three times.
+ */
+const countTags = (orgWhere = '') => `SELECT 'tech' AS kind, t.p AS person, g.tech AS id,
+      COUNT(DISTINCT t.k) AS n
+    FROM t CROSS JOIN thread_tech g ON g.thread = t.thread GROUP BY t.p, g.tech
+  UNION ALL SELECT 'area', t.p, g.area, COUNT(DISTINCT t.k)
+    FROM t CROSS JOIN thread_areas g ON g.thread = t.thread
+    WHERE ${COUNTED_AREA} GROUP BY t.p, g.area
+  UNION ALL SELECT 'org', t.p, t.org, COUNT(DISTINCT t.k)
+    FROM t WHERE ${REAL_ORG} ${orgWhere} GROUP BY t.p, t.org`;
+
+/** Rows with a `kind`, as a list of each of KINDS. */
+const byKind = (rows) => KINDS.map((kind) => (rows || []).filter((r) => r.kind === kind));
 
 /** Rows `{ person, id, n }` of each kind, into `Map<person, { tech, area, org }>`. */
 function byPerson(people, rowsByKind) {
@@ -59,40 +69,34 @@ const SPAN = `m.person IN (SELECT value FROM json_each(?1)) AND m.at >= ?2 AND m
  * (the suggestions: to those of the viewer's personal view).
  */
 export async function repliedBy(env, people, from, to, { orgWhere = null } = {}) {
-  const ask = (kind) => {
-    const tag = TAGS[kind];
-    const more = kind === 'org' && orgWhere ? `AND ${orgWhere('t')}` : '';
-    return env.DB.prepare(`WITH e AS (
-        SELECT DISTINCT m.person AS p, COALESCE(x.logical_thread, x.thread) AS k FROM messages m
-          JOIN threads x ON x.thread = m.thread
-        WHERE ${SPAN} AND x.kind = 'channel')
-      SELECT e.p AS person, ${tag.col} AS id, COUNT(DISTINCT e.k) AS n FROM e
-        JOIN threads t ON t.thread = e.k OR t.logical_thread = e.k ${tag.join}
-      WHERE t.kind = 'channel' ${tag.where} ${more} GROUP BY e.p, ${tag.col}`)
-      .bind(JSON.stringify(people), from, to).all();
-  };
-  const res = await Promise.all(KINDS.map(ask));
-  return byPerson(people, res.map((r) => r.results));
+  const { results } = await env.DB.prepare(`WITH e AS MATERIALIZED (
+      SELECT DISTINCT m.person AS p, COALESCE(x.logical_thread, x.thread) AS k FROM messages m
+        JOIN threads x ON x.thread = m.thread
+      WHERE ${SPAN} AND x.kind = 'channel'),
+    t AS MATERIALIZED (
+      SELECT e.p, e.k, t.thread, t.org, t.source, t.channel_id FROM e
+        JOIN threads t ON t.thread = e.k OR t.logical_thread = e.k
+      WHERE t.kind = 'channel')
+    ${countTags(orgWhere ? `AND ${orgWhere('t')}` : '')}`)
+    .bind(JSON.stringify(people), from, to).all();
+  return byPerson(people, byKind(results));
 }
 
 /**
  * The conversations of the channels each of `people` posted in, begun before `to` and active
- * since `from`: of each tag, how many. `orgWhere` as for `repliedBy`.
+ * since `from`: of each tag, how many. By `threads_channel_talk`, which has all that is read of
+ * them (`kind IS`, as its condition says it) and no alert. Nothing narrows the customers: a channel
+ * one posted in is in one's personal view (src/shares.js `personalChannels`).
  */
-export async function channelsBy(env, people, from, to, { orgWhere = null } = {}) {
-  const ask = (kind) => {
-    const tag = TAGS[kind];
-    const more = kind === 'org' && orgWhere ? `AND ${orgWhere('t')}` : '';
-    return env.DB.prepare(`WITH c AS (
-        SELECT DISTINCT m.person AS p, m.source, m.channel_id FROM messages m WHERE ${SPAN})
-      SELECT c.p AS person, ${tag.col} AS id, COUNT(DISTINCT ${ENTRY}) AS n FROM c
-        JOIN threads t ON t.channel_id = c.channel_id AND t.source = c.source ${tag.join}
-      WHERE t.kind = 'channel' AND t.last_at >= ?2 AND COALESCE(t.root_at, t.last_at) < ?3
-        ${tag.where} ${more}
-      GROUP BY c.p, ${tag.col}`).bind(JSON.stringify(people), from, to).all();
-  };
-  const res = await Promise.all(KINDS.map(ask));
-  return byPerson(people, res.map((r) => r.results));
+export async function channelsBy(env, people, from, to) {
+  const { results } = await env.DB.prepare(`WITH c AS MATERIALIZED (
+      SELECT DISTINCT m.person AS p, m.source, m.channel_id FROM messages m WHERE ${SPAN}),
+    t AS MATERIALIZED (
+      SELECT c.p, ${ENTRY} AS k, t.thread, t.org FROM c
+        CROSS JOIN threads t ON t.channel_id = c.channel_id AND t.source = c.source
+      WHERE t.kind IS 'channel' AND t.last_at >= ?2 AND COALESCE(t.root_at, t.last_at) < ?3)
+    ${countTags()}`).bind(JSON.stringify(people), from, to).all();
+  return byPerson(people, byKind(results));
 }
 
 /** What each of `people` follows themselves: `Map<person, { tech: Set, area: Set, org: Set }>`. */
@@ -183,24 +187,26 @@ export async function teamBy(env, people) {
 /**
  * Every product's and topic's conversations everywhere, by the entry's last activity: those of
  * the TREND_DAYS before `to` (`recent`) and of the TREND_DAYS before those (`before`), as
- * `{ tech: Map, area: Map }` of `{ recent, before }`.
+ * `{ tech: Map, area: Map }` of `{ recent, before }`. From those conversations (`threads_talk`) to
+ * their tags: from the tags, it looked every thread there ever was up.
  */
 export async function trendAt(env, to, days) {
   const at = Date.parse(to);
   const from = new Date(at - 2 * days * 86400000).toISOString();
   const split = new Date(at - days * 86400000).toISOString();
-  const count = (table, col, where = '') => env.DB.prepare(`SELECT g.${col} AS id,
-      COUNT(DISTINCT CASE WHEN t.last_at >= ?2 THEN ${ENTRY} END) AS recent,
-      COUNT(DISTINCT CASE WHEN t.last_at < ?2 THEN ${ENTRY} END) AS before
-    FROM ${table} g JOIN threads t ON t.thread = g.thread
-    WHERE t.kind = 'channel' AND t.last_at >= ?1 AND t.last_at < ?3 ${where} GROUP BY g.${col}`)
-    .bind(from, split, to).all();
-  const [{ results: tech }, { results: area }] = await Promise.all([
-    count('thread_tech', 'tech'), count('thread_areas', 'area', TAGS.area.where),
-  ]);
-  const byId = (rows) => new Map((rows || [])
-    .map((r) => [r.id, { recent: r.recent, before: r.before }]));
-  return { tech: byId(tech), area: byId(area) };
+  const { results } = await env.DB.prepare(`WITH t AS MATERIALIZED (
+      SELECT t.thread, ${ENTRY} AS k, t.last_at >= ?2 AS recent FROM threads t
+      WHERE t.kind IS 'channel' AND t.last_at >= ?1 AND t.last_at < ?3)
+    SELECT 'tech' AS kind, g.tech AS id, COUNT(DISTINCT CASE WHEN t.recent THEN t.k END) AS recent,
+      COUNT(DISTINCT CASE WHEN NOT t.recent THEN t.k END) AS before
+    FROM t CROSS JOIN thread_tech g ON g.thread = t.thread GROUP BY g.tech
+    UNION ALL SELECT 'area', g.area, COUNT(DISTINCT CASE WHEN t.recent THEN t.k END),
+      COUNT(DISTINCT CASE WHEN NOT t.recent THEN t.k END)
+    FROM t CROSS JOIN thread_areas g ON g.thread = t.thread
+    WHERE ${COUNTED_AREA} GROUP BY g.area`).bind(from, split, to).all();
+  const [tech, area] = byKind(results).map((rows) => new Map(rows
+    .map((r) => [r.id, { recent: r.recent, before: r.before }])));
+  return { tech, area };
 }
 
 /** Of a person's own messages, the latest this many with a vector make what they work on. */
@@ -277,7 +283,7 @@ export async function meaningOf(env, me, from, to) {
       env.DB.prepare(`SELECT thread, tech AS id FROM thread_tech
         WHERE thread IN (SELECT value FROM json_each(?))`).bind(keys).all(),
       env.DB.prepare(`SELECT g.thread, g.area AS id FROM thread_areas g
-        WHERE g.thread IN (SELECT value FROM json_each(?)) ${TAGS.area.where}`).bind(keys).all(),
+        WHERE g.thread IN (SELECT value FROM json_each(?)) AND ${COUNTED_AREA}`).bind(keys).all(),
       env.DB.prepare(`SELECT t.thread, t.org AS id FROM threads t
         WHERE t.thread IN (SELECT value FROM json_each(?)) AND t.kind = 'channel' AND ${REAL_ORG}`)
         .bind(keys).all(),
@@ -316,8 +322,8 @@ async function nearBy(env, people, from, to, strict) {
 /**
  * Every signal of `people` between `from` and `to`: `Map<person, { [kind]: Map<id, counts> }>`,
  * counts as src/followmodel.js `inputsOf` takes them, `trend` the same for everyone. `orgWhere`
- * narrows the customers of `replied` and `channels` (see `repliedBy`); `meaning` is asked for
- * the people of `vectors` only (each is two Vectorize calls). `trend`, given, is not asked again.
+ * narrows the customers of `replied` (see `repliedBy`); `meaning` is asked for the people of
+ * `vectors` only (each is two Vectorize calls). `trend`, given, is not asked again.
  * `strict`: a meaning lookup that fails throws, instead of being a signal less (the daily fit).
  */
 export async function signalsOf(env, people, from, to, {
@@ -325,7 +331,7 @@ export async function signalsOf(env, people, from, to, {
 } = {}) {
   const [replied, channels, peers, team, trend, meaning] = await Promise.all([
     repliedBy(env, people, from, to, { orgWhere }),
-    channelsBy(env, people, from, to, { orgWhere }),
+    channelsBy(env, people, from, to),
     peersBy(env, people, from, to),
     teamBy(env, people),
     given || trendAt(env, to, trendDays),
