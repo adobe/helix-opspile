@@ -296,6 +296,14 @@ follows it (`followers`: the four latest of the people who may still sign in, wi
 picture, for an internal viewer only; `followerCount` for everyone), and the names of the teams
 that follow it. Never a thread, a channel or a message.
 
+The inbox asks for them as it opens, beside everything else it asks D1, so they read only what the
+answer needs: the threads of each signal are found once for products, topics and customers together;
+conversations come from indexes that have all that is read of them and no alert (most threads are
+one: `threads_talk` by time, `threads_channel_talk` by channel); and the mail domains behind the
+favicons are asked last, once, for the customers shown without an icon only, from the threads a
+person wrote in (`threads_org_said`, `messages_thread_outside`; src/orgmerge.js `mailDomains` of a
+list). Asked for every customer of a signal, they read every alert of the one that has most.
+
 The inbox shows them in place of an empty personal view (where someone on no team starts), in a
 dialog from the Following section of the menu on every page and from the Following card of the
 personal view (`ui/followsuggest.js`): a card each, with its icon (a product's from its catalog,

@@ -123,30 +123,53 @@ function domainsByOrg(list) {
 }
 
 /**
+ * `postedDomains`' `{ org, domain, n }` of the orgs `slugs`, where many are asked for together as a
+ * page opens (what to follow, suggested). One of them may have most of the threads there are,
+ * nearly all alerts, so only those a person wrote in are read (`threads_org_said`): a thread's
+ * `last_at` is its last counted message's (src/threads.js `indexMessage`), so one without it has
+ * nobody to count. Then who outside Adobe wrote in each (`messages_thread_outside`, whose condition
+ * has `IS`, not `=`), and each one's mail address once. `INDEXED BY`, as SQLite would else read
+ * each thread and message by its key; `+`, as it would else find no identity by its index.
+ */
+async function domainsOfList(env, slugs) {
+  const list = await rows(env, `WITH w AS MATERIALIZED (
+      SELECT t.org, m.author_key AS key, COUNT(DISTINCT m.thread) AS n
+      FROM threads t INDEXED BY threads_org_said
+        CROSS JOIN messages m INDEXED BY messages_thread_outside ON m.thread = t.thread
+      WHERE t.org IN (SELECT value FROM json_each(?1)) AND t.last_at > ''
+        AND m.staff IS 0 AND m.deleted IS 0 AND m.counted IS 1
+      GROUP BY t.org, m.author_key)
+    SELECT w.org, LOWER(SUBSTR(i.email, INSTR(i.email, '@') + 1)) AS domain, SUM(w.n) AS n
+    FROM w CROSS JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +w.key
+    WHERE i.email LIKE '%_@_%' GROUP BY w.org, domain`, JSON.stringify(slugs));
+  return list.filter((r) => orgDomain(env, r.domain));
+}
+
+/**
  * The mail domains of the people outside Adobe who post in an org's threads (all orgs', `slug`'s,
  * or those of a list of slugs), most people first: `Map<org, [domain]>`. Free mail and tenant
  * domains are left out; the first is the org's usual mail domain, whose favicon it has without an
  * icon.
  *
- * One org's (or a list's) from its threads (`threads_org`), not from every message: `?1 IS NULL OR
- * t.org = ?1` kept SQLite off the index, and an org's page (and each of its icon searches) read
- * all the messages there are, some 200,000 rows a time.
+ * One org's from its threads (`threads_org`; a list's: `domainsOfList`), not from every message:
+ * `?1 IS NULL OR t.org = ?1` kept SQLite off the index, and an org's page (and each of its icon
+ * searches) read all the messages there are, some 200,000 rows a time.
  */
 export async function mailDomains(env, slug = null) {
   if (!slug) {
     return domainsByOrg(await postedDomains(env));
   }
-  const only = Array.isArray(slug) ? [...new Set(slug.filter(Boolean))] : null;
-  if (only && !only.length) {
-    return new Map();
+  if (Array.isArray(slug)) {
+    const only = [...new Set(slug.filter(Boolean))];
+    return domainsByOrg(only.length ? await domainsOfList(env, only) : []);
   }
   const list = await rows(env, `SELECT t.org, LOWER(SUBSTR(i.email, INSTR(i.email, '@') + 1)) AS domain,
       COUNT(DISTINCT m.thread || ' ' || m.author_key) AS n
     FROM threads t JOIN messages m ON m.thread = t.thread
     JOIN identities i ON i.source || ':' || i.tenant || ':' || i.user_id = +m.author_key
     WHERE m.staff = 0 AND m.deleted = 0 AND m.counted = 1 AND i.email LIKE '%_@_%'
-      ${only ? 'AND t.org IN (SELECT value FROM json_each(?1))' : 'AND t.org = ?1'}
-    GROUP BY t.org, domain`, only ? JSON.stringify(only) : slug);
+      AND t.org = ?1
+    GROUP BY t.org, domain`, slug);
   return domainsByOrg(list.filter((r) => orgDomain(env, r.domain)));
 }
 

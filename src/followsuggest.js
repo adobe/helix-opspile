@@ -133,30 +133,28 @@ async function teamsByArea(env) {
   return out;
 }
 
-/**
- * Customers by slug: `Map<slug, { name, icon, type }>`, for those the admin pages named or that
- * have a usual mail domain. Without an icon of its own a customer has the favicon of its usual
- * mail domain, as the inbox and Customers show it (src/orgpartners.js `orgMailDomains`), not its
- * initial alone.
- */
+/** Customers by slug: `Map<slug, { slug, name, icon, type }>`, for those the admin pages named. */
 async function orgNames(env, slugs) {
   if (!slugs.length) {
     return new Map();
   }
   const { results } = await env.DB.prepare(`SELECT slug, name, icon, type FROM orgs
     WHERE slug IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(slugs)).all();
-  const by = new Map((results || []).map((o) => [o.slug, o]));
-  const bare = slugs.filter((s) => !(by.get(s) && by.get(s).icon));
-  const domains = await orgMailDomains(env, bare);
-  for (const s of bare) {
-    const domain = (domains.get(s) || [])[0];
-    if (domain) {
-      by.set(s, {
-        slug: s, name: null, type: null, ...by.get(s), icon: domain,
-      });
-    }
+  return new Map((results || []).map((o) => [o.slug, o]));
+}
+
+/**
+ * Gives each of the customers shown (`[{ id, icon }]`) that has no icon of its own the favicon of
+ * its usual mail domain, as the inbox and Customers show it (src/orgpartners.js `orgMailDomains`),
+ * not its initial alone. Asked last, once, and for those shown only: it reads every message of
+ * theirs, and a person's signals name hundreds of customers.
+ */
+async function addIcons(env, shown) {
+  const bare = shown.filter((o) => !o.icon);
+  const domains = await orgMailDomains(env, [...new Set(bare.map((o) => o.id))]);
+  for (const o of bare) {
+    o.icon = (domains.get(o.id) || [])[0] || null;
   }
-  return by;
 }
 
 /**
@@ -296,40 +294,43 @@ async function signalsFor(env, me, internal, now) {
  * The customers at work lately (TREND_DAYS) in each of the products and topics `items`
  * (`{ tech: [id], area: [id] }`): `Map<'kind:id', { list: [{ id, name, icon }], count }>`, the
  * NAMED busiest of those the viewer may see (`internal`: any; else those in their personal view,
- * by `seen`), `count` all of them. Customers only: not Adobe's own nor public channels.
+ * by `seen`), `count` all of them; `icon` their own (`addIcons` has the others'). Customers only:
+ * not Adobe's own nor public channels.
  */
 async function customersIn(env, items, me, internal, now) {
-  const from = since(now, TREND_DAYS);
-  const seen = internal ? '1' : `MAX(CASE WHEN ${viewOf(me.id)('t')} THEN 1 ELSE 0 END)`;
-  const ask = (kind, table, col) => (items[kind].length ? env.DB.prepare(`SELECT g.${col} AS id,
-      t.org, COUNT(DISTINCT ${ENTRY}) AS n, ${seen} AS seen
-    FROM ${table} g JOIN threads t ON t.thread = g.thread
-      LEFT JOIN orgs o ON o.slug = t.org
-    WHERE g.${col} IN (SELECT value FROM json_each(?1)) AND t.kind = 'channel' AND t.last_at >= ?2
-      AND t.org IS NOT NULL AND t.org NOT LIKE '\\_%' ESCAPE '\\'
-      AND COALESCE(o.type, 'customer') = 'customer'
-    GROUP BY g.${col}, t.org`).bind(JSON.stringify(items[kind]), from).all()
-    : Promise.resolve({ results: [] }));
-  const [{ results: tech }, { results: area }] = await Promise.all([
-    ask('tech', 'thread_tech', 'tech'), ask('area', 'thread_areas', 'area'),
-  ]);
-  const shown = [...tech, ...area].filter((r) => r.seen);
-  const names = await orgNames(env, [...new Set(shown.map((r) => r.org))]);
-  const out = new Map();
-  for (const [kind, rows] of [['tech', tech], ['area', area]]) {
-    const by = new Map();
-    for (const r of rows || []) {
-      by.set(r.id, [...(by.get(r.id) || []), r]);
-    }
-    for (const [id, list] of by) {
-      out.set(`${kind}:${id}`, {
-        list: list.filter((r) => r.seen).sort((a, b) => b.n - a.n || a.org.localeCompare(b.org))
-          .slice(0, NAMED).map((r) => orgOf(names, r.org)),
-        count: list.length,
-      });
-    }
+  if (!items.tech.length && !items.area.length) {
+    return new Map();
   }
-  return out;
+  // From the conversations of those days (`threads_talk`) to their tags (`+`: each thread's, not a
+  // search for each tag asked for): a tag has every thread it ever had.
+  const seen = internal ? '1' : `CASE WHEN ${viewOf(me.id)('t')} THEN 1 ELSE 0 END`;
+  const { results } = await env.DB.prepare(`WITH t AS MATERIALIZED (
+      SELECT t.thread, ${ENTRY} AS k, t.org, o.name, o.icon, ${seen} AS seen
+      FROM threads t LEFT JOIN orgs o ON o.slug = t.org
+      WHERE t.kind IS 'channel' AND t.last_at >= ?3
+        AND t.org IS NOT NULL AND t.org NOT LIKE '\\_%' ESCAPE '\\'
+        AND COALESCE(o.type, 'customer') = 'customer')
+    SELECT 'tech' AS kind, g.tech AS id, t.org, t.name, t.icon, COUNT(DISTINCT t.k) AS n,
+      MAX(t.seen) AS seen
+    FROM t CROSS JOIN thread_tech g ON g.thread = t.thread
+    WHERE +g.tech IN (SELECT value FROM json_each(?1)) GROUP BY g.tech, t.org
+    UNION ALL SELECT 'area', g.area, t.org, t.name, t.icon, COUNT(DISTINCT t.k), MAX(t.seen)
+    FROM t CROSS JOIN thread_areas g ON g.thread = t.thread
+    WHERE +g.area IN (SELECT value FROM json_each(?2)) GROUP BY g.area, t.org`)
+    .bind(JSON.stringify(items.tech), JSON.stringify(items.area), since(now, TREND_DAYS)).all();
+  const by = new Map();
+  for (const r of results || []) {
+    const key = `${r.kind}:${r.id}`;
+    if (!by.has(key)) {
+      by.set(key, []);
+    }
+    by.get(key).push(r);
+  }
+  return new Map([...by].map(([key, list]) => [key, {
+    list: list.filter((r) => r.seen).sort((a, b) => b.n - a.n || a.org.localeCompare(b.org))
+      .slice(0, NAMED).map((r) => ({ id: r.org, name: r.name || r.org, icon: r.icon || null })),
+    count: list.length,
+  }]));
 }
 
 /**
@@ -429,5 +430,6 @@ export async function suggestFollows(env, me, { q = '', now = Date.now() } = {})
       };
     });
   }
+  await addIcons(env, [...out.org, ...[...out.tech, ...out.area].flatMap((x) => x.customers)]);
   return out;
 }
