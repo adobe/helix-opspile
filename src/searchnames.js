@@ -13,6 +13,8 @@
 import { activeSince } from './listactivity.js';
 import { UNASSIGNED } from './rules.js';
 import { orgDomain } from './favicons.js';
+import { pacedDatabase } from './d1pace.js';
+import { scanDatabase } from './d1session.js';
 import { confirmedPairs } from './orgpartners.js';
 import { partnerDomains, withoutPartners } from './partners.js';
 import { sharesByChannel } from './shares.js';
@@ -22,8 +24,8 @@ import { sharesByChannel } from './shares.js';
  * customer, partner and vendor, channel and person the inbox has threads of, so that what is
  * typed in the search box finds them in the page, at once, without asking the Worker.
  *
- * The cron builds them at most once every STALE_MS (`sweepSearchNames`), in a five-minute run that
- * does little else, and writes them to pile 2's read cache, beside the folder snapshots
+ * The cron builds them at most once every STALE_MS (`sweepSearchNames`), its scans of D1 spread
+ * over half a minute, and writes them to pile 2's read cache, beside the folder snapshots
  * (`NAMES_KEY`). `GET /api/search/names` answers from there, kept KEEP_MS in the isolate, and the
  * browser keeps the answer for a while (`MAX_AGE`): a page that asks reads no D1, and typing asks
  * nothing at all. Before the first build it answers no names, for a minute (`EMPTY_MAX_AGE`).
@@ -88,14 +90,17 @@ export function personName(person, accounts = []) {
     || (mail.includes('@') ? mail.slice(0, mail.indexOf('@')) : '') || null;
 }
 
-/** The names, built from D1: `{ v, at, teams, names }`, the busiest of each kind first. */
+/**
+ * The names, built from D1: `{ v, at, teams, names }`, the busiest of each kind first. Two of its
+ * queries read every thread and every message, one after the other, and small ones are between and
+ * after them: the cron hands it a database that spreads them (`sweepSearchNames`).
+ */
 export async function buildNames(env, now = Date.now()) {
   const since = activeSince(now);
   const all = async (sql, ...binds) => {
     const stmt = env.DB.prepare(sql);
     return (await (binds.length ? stmt.bind(...binds) : stmt).all()).results || [];
   };
-  // One query at a time: the cron's other work shares the database.
   const teamRows = await all('SELECT slug FROM teams ORDER BY slug');
   const orgRows = await all(`SELECT slug, name, COALESCE(type, 'customer') AS type, icon FROM orgs
     WHERE slug != ?1 AND slug NOT IN (SELECT slug FROM org_merges)`, UNASSIGNED);
@@ -285,9 +290,15 @@ async function writeNames(env, names) {
 
 /**
  * The cron: the names again once they are STALE_MS old (or missing). Every five minutes, in turn
- * with the tick's other heavy jobs (src/schedule.js), so that its scans of D1 meet none of theirs.
+ * with the tick's other heavy jobs (src/schedule.js).
+ *
+ * Its two scans cost D1 a second or more each, and one right after the other they closed it to
+ * everyone. So they read a copy of the database where there is one (`scanDatabase`), each once the
+ * ten seconds before it held little else of this job (src/d1pace.js `pacedDatabase`, whose options
+ * `pace` is), and so do the small reads after the last: the next job of the tick finds the window
+ * empty. A build takes some 25 seconds, and `d1` says what it cost.
  */
-export async function sweepSearchNames(env, now = Date.now()) {
+export async function sweepSearchNames(env, now = Date.now(), { pace = {} } = {}) {
   if (!env.CHANNELS) {
     return { skipped: 'no bucket' };
   }
@@ -296,9 +307,14 @@ export async function sweepSearchNames(env, now = Date.now()) {
   if (at && now - Date.parse(at) < STALE_MS) {
     return { fresh: at };
   }
-  const names = await buildNames(env, now);
+  const scans = pacedDatabase(await scanDatabase(env), pace);
+  const names = await buildNames({ ...env, DB: scans.db }, now);
   const body = await writeNames(env, names);
-  return { built: names.names.length, bytes: body.length };
+  return {
+    built: names.names.length,
+    bytes: body.length,
+    d1: { ...scans.stats, ms: Math.round(scans.stats.ms), max: Math.round(scans.stats.max) },
+  };
 }
 
 // What the isolate read: one bucket per Worker, whose binding each request wraps anew (COGS).

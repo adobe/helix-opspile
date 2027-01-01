@@ -25,7 +25,9 @@
  * Turns do not make a job cheaper: D1 counts what the last ten seconds took (src/d1pace.js), and
  * the partner pairs' scans, sent at once, filled that alone, on more than half of their runs
  * (December 23 to 30), and closed D1 to the jobs after them and to everyone. A job whose scans add
- * up spreads them itself (`pacedDatabase`), and comes last in its tick, so none waits for it.
+ * up spreads them itself (`pacedDatabase`), and comes late in its tick, so none waits long for it:
+ * the partner pairs last, the overviews before the topic map alone. The search box's names are due
+ * in any tick and take half a minute, so they come first, done before the next job starts.
  *
  * A heavy job is one that costs D1 most (D1_MS, measured), or a lot on the runs it works (a
  * daily model, the weekly map, a compile). Fifteen twenty-minute jobs are, and four slots cannot
@@ -46,11 +48,13 @@ export const PERIOD_MS = 20 * 60000;
 export const SLOTS = PERIOD_MS / TICK_MS;
 
 /**
- * How long a heavy job holds up the next one of its tick at most: past the slowest heavy job's
- * 90th percentile (40 s, the profiles'), so one that hangs costs the others under a minute each.
+ * How long a heavy job holds up the next one of its tick at most: past what the slowest takes that
+ * others wait for (half a minute, the search box's names'), so one that hangs costs the others
+ * under a minute each.
  * With D1's window waited for after each (WINDOW_MS, ten seconds), the last of a tick's six heavy
  * jobs at most starts within 275 seconds, before the next tick, and the partner pairs, fifth in
- * theirs, within 220: their minute or so of spread scans ends before it too.
+ * theirs, within 220: their minute or so of spread scans ends before it too. So do the overviews,
+ * fifth in theirs, which start none late in the tick (src/profilerefresh.js LAST_MS).
  */
 export const HEAVY_WAIT_MS = 45000;
 
@@ -72,8 +76,8 @@ function entries(when, light, heavy) {
  */
 export const SCHEDULE = [
   // Every five minutes: the GitHub items agents watch; the search box's names and the
-  // experiments' past, each once an hour by its own age (two scans of D1, about a second; three
-  // reads of D1 and the agents' memory, some 8 seconds).
+  // experiments' past, each once an hour by its own age (two scans of D1, spread over half a
+  // minute; three reads of D1 and the agents' memory, some 8 seconds).
   ...entries({ every: 5 }, ['watches'], ['searchNames', 'pasts']),
   // Slots 0 and 2, away from the weekly topic map. Two bounded sweeps of twenty sources
   // every twenty minutes; the fifteen-minute freshness check skips the last sweep's successes.
@@ -89,9 +93,10 @@ export const SCHEDULE = [
   ...entries({ every: 20, slot: 1 }, [
     'rethreads', 'suggest', 'dreams', 'githubRequests', 'claims', 'slackJoin', 'followRules',
     'deadJobs', 'topicRebuilds',
-  // The weekly topic map last: a build holds some 80 MB, and no heavy job of the tick starts
-  // after it (src/topicmap.js).
-  ], ['profiles', 'exports', 'kbSearch', 'topicMap']),
+  // The overviews after those that need little: paced, they take a minute, and four or five where
+  // many are due. The weekly topic map last: a build holds some 80 MB, and no heavy job of the tick
+  // starts after it (src/topicmap.js).
+  ], ['exports', 'kbSearch', 'profiles', 'topicMap']),
   // Slot 2 (:10, :30, :50).
   ...entries({ every: 20, slot: 2 }, [
     'experimentStates', 'bots', 'channels', 'topicBackfill', 'kbTopics', 'kbReviews', 'kbConfirm',
@@ -118,13 +123,16 @@ export const SCHEDULE = [
  * thread too, 1 to 2 s a run by then, and find the few they want by an index since: too little to
  * tell. `labels` is an estimate too, of the one run an hour that works: about 1,000 then, less the
  * three quarters and more its query saves on made-up data of that size since it reads only the
- * threads of its two weeks, by an index.
+ * threads of its two weeks, by an index. `profiles` is an estimate from its queries' means at the
+ * turn of the year: a third of the teams a run, some 200 ms each, and a few customers of 30 ms.
+ * `searchNames` is its two scans', on the one run an hour that works, ten seconds apart.
  */
 export const D1_MS = {
   partners: 4600,
   domainCounts: 1000,
+  searchNames: 2300,
+  profiles: 2200,
   exports: 400,
-  profiles: 300,
   followModel: 300,
   labels: 200,
   previews: 160,

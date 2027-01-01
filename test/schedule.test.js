@@ -16,6 +16,7 @@ import { describe, it } from 'node:test';
 import {
   CRON, D1_MS, due, HEAVY_WAIT_MS, inTurn, PERIOD_MS, SCHEDULE, SLOTS, slotOf, TICK_MS,
 } from '../src/schedule.js';
+import { LAST_MS } from '../src/profilerefresh.js';
 import { overloadWatch, WINDOW_MS } from '../src/d1pace.js';
 import { RUN_MS } from '../src/topicconfirm.js';
 
@@ -139,6 +140,11 @@ describe('the cron schedule', () => {
       const at = heavy.indexOf('partners');
       assert.ok(at === -1 || at === heavy.length - 1);
       assert.ok(at === -1 || at * (HEAVY_WAIT_MS + WINDOW_MS) + 80000 <= TICK_MS);
+      // The overviews have time left however late they start, and only the topic map, which is
+      // last, may start beside them.
+      const overviews = heavy.indexOf('profiles');
+      assert.ok(overviews === -1 || overviews * (HEAVY_WAIT_MS + WINDOW_MS) < LAST_MS);
+      assert.ok(overviews === -1 || heavy.slice(overviews + 1).join() === 'topicMap');
     }
   });
 
